@@ -1,0 +1,1219 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     Copyright (C) 2026 Momchil Uzunov -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- OpenStreetMap refuses tiles without a Referer; some hosts turn it off -->
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Radio visibility</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<!-- Static loading, as in the old version that worked.
+     If it fails, the script below tries the other addresses. -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --fg:#1d2330; --mut:#6b7280; --line:#e3e6eb;
+          --ok:#1f8a4c; --warn:#b7791f; --bad:#c53030; --acc:#2563eb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.4 system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:1200px; margin:0 auto; padding:16px; }
+  h1 { font-size:22px; margin:4px 0 14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:14px; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; }
+  label { display:flex; flex-direction:column; font-size:12px; color:var(--mut); gap:3px; }
+  input[type=text], input[type=number] { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:7px; width:130px; }
+  #serial { width:160px; }
+  button { font:inherit; padding:8px 16px; border:0; border-radius:7px; background:var(--acc); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.5; }
+  .chk { flex-direction:row; align-items:center; gap:6px; font-size:14px; color:var(--fg); }
+  #kval { font-weight:600; color:var(--fg); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .stat { background:var(--bg); border-radius:8px; padding:8px 10px; }
+  .stat b { display:block; font-size:20px; }
+  .stat span { font-size:12px; color:var(--mut); }
+  #map { height:420px; border-radius:10px; }
+  #chart { width:100%; height:380px; display:block; }
+  .msg { padding:10px 12px; border-radius:8px; margin-top:10px; }
+  .msg.ok { background:#e6f4ec; color:var(--ok); }
+  .msg.warn { background:#fdf3e1; color:var(--warn); }
+  .msg.bad { background:#fdeaea; color:var(--bad); }
+  .msg.info { background:#e8effd; color:var(--acc); }
+  .hint { font-size:12px; color:var(--mut); margin-top:6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>📡 Radio visibility: sonde / transmitter → receiver</h1>
+
+  <div class="card">
+    <div class="row">
+      <label class="chk"><input type="radio" name="mode" id="modeS" checked> 🎈 Sonde from SondeHub</label>
+      <label class="chk"><input type="radio" name="mode" id="modeT"> 🗼 Transmitter set by hand</label>
+    </div>
+    <div class="row" id="sondebox" style="margin-top:10px">
+      <label>Serial number<input id="serial" type="text" placeholder="e.g. W1234567"></label>
+      <button id="go">🔄 Refresh</button>
+      <label class="chk"><input id="auto" type="checkbox"> auto every 15 s</label>
+      <label title="GPS gives the height above the WGS84 ellipsoid; in Bulgaria the geoid (sea level) is ~40 m above it. −40 makes the sonde altitude comparable with the terrain.">Sonde altitude correction (m)<input id="altcorr" type="number" step="1" value="-40"></label>
+    </div>
+    <div class="row" id="txbox" style="margin-top:10px; display:none">
+      <label>Transmitter – latitude<input id="txlat" type="number" step="0.00001" value="42.56360"></label>
+      <label>Transmitter – longitude<input id="txlon" type="number" step="0.00001" value="23.27830"></label>
+      <label>Height (m)<input id="txh" type="number" step="1" value="10"></label>
+      <label>relative to<select id="txref"><option value="agl" selected>the terrain (above ground)</option><option value="msl">sea level</option></select></label>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <label>Receiver – latitude<input id="rxlat" type="number" step="0.00001" value="42.0"></label>
+      <label>Receiver – longitude<input id="rxlon" type="number" step="0.00001" value="23.0"></label>
+      <label>Antenna above terrain (m)<input id="anth" type="number" step="0.5" value="2"></label>
+      <label>Frequency (MHz)<input id="freq" type="number" step="0.01" value="403"></label>
+      <label>k =<span id="kval">1.33</span><input id="k" type="range" min="1" max="2" step="0.01" value="1.33" style="width:160px"></label>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <label class="chk"><input id="uselocal" type="checkbox"> Terrain from a GeoTIFF file (instead of Open-Meteo)</label>
+    </div>
+    <div class="row" id="localbox" style="margin-top:8px; display:none">
+      <label>File from this computer<input id="demfile" type="file" accept=".tif,.tiff"></label>
+      <label>or URL on the server<input id="demurl" type="text" placeholder="cop90_balkan.tif" style="width:220px"></label>
+      <button id="demload" type="button">Load</button>
+      <span id="deminfo" class="hint"></span>
+    </div>
+    <div class="hint">Map: <b>left click</b> – receiver, <b>right click</b> (on a phone – long press) – transmitter. The frequency is taken from the sonde if SondeHub returns it.</div>
+    <div id="status"></div>
+  </div>
+
+  <div class="card">
+    <div class="stats" id="stats"></div>
+    <div id="verdict"></div>
+  </div>
+
+  <div class="card"><div id="map"></div></div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:8px">
+      <label class="chk"><input id="real" type="checkbox"> Real geometry (round Earth, curved ray)</label>
+    </div>
+    <canvas id="chart"></canvas>
+    <div class="hint" id="charthint"></div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <b style="margin-right:8px">Horizon around the receiver</b>
+      <label class="chk"><input id="hzon" type="checkbox"> Compute</label>
+      <label>Radius<select id="hzrange"><option value="20">20 km</option><option value="40" selected>40 km</option><option value="70">70 km</option><option value="100">100 km</option><option value="150">150 km</option></select></label>
+      <label>Azimuth step<select id="hzstep"><option value="1">1°</option><option value="2" selected>2°</option><option value="5">5°</option></select></label>
+      <label class="chk"><input id="bldon" type="checkbox"> Buildings from OSM</label>
+      <label>within<select id="bldr"><option value="300">300 m</option><option value="700" selected>700 m</option><option value="1500">1500 m</option></select></label>
+      <button id="hzexport" type="button" title="Lines for sondeshow.conf: the exact antenna position and altitude, k and the horizon angle (terrain and buildings separately) for every 1° of azimuth">💾 Horizon file</button>
+    </div>
+    <canvas id="hzc" style="width:100%;height:280px;display:block;margin-top:8px"></canvas>
+    <div class="hint" id="hzhint">Needs a GeoTIFF file.</div>
+  </div>
+</main>
+
+<script>
+const R_EARTH = 6371000, C_LIGHT = 299792458, N = 200;
+const $ = id => document.getElementById(id);
+const rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
+
+let sonde = null;          // the last position of the sonde
+let profile = null;        // {key, dist[], elev[]}
+let timer = null;
+
+// ---------- remembering the fields ----------
+const SAVED = ["serial", "rxlat", "rxlon", "anth", "k", "demurl", "hzrange", "hzstep", "bldr", "altcorr",
+               "txlat", "txlon", "txh", "txref"];
+try {
+  const s = JSON.parse(localStorage.getItem("sonde_cfg") || "{}");
+  SAVED.forEach(id => { if (s[id] != null) $(id).value = s[id]; });
+  $("real").checked = !!s.real;
+  $("uselocal").checked = !!s.uselocal;
+  $("hzon").checked = !!s.hzon;
+  $("bldon").checked = !!s.bldon;
+  if (s.mode === "tx") $("modeT").checked = true;
+} catch (e) {}
+function saveCfg() {
+  try {
+    const s = Object.fromEntries(SAVED.map(id => [id, $(id).value]));
+    s.real = $("real").checked;
+    s.uselocal = $("uselocal").checked;
+    s.hzon = $("hzon").checked;
+    s.bldon = $("bldon").checked;
+    s.mode = $("modeT").checked ? "tx" : "sonde";
+    localStorage.setItem("sonde_cfg", JSON.stringify(s));
+  } catch (e) {}
+}
+$("kval").textContent = (+$("k").value).toFixed(2);
+
+// ---------- geometry ----------
+function distance(lat1, lon1, lat2, lon2) {
+  const a = Math.sin(rad(lat2 - lat1) / 2) ** 2 +
+            Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lon2 - lon1) / 2) ** 2;
+  return 2 * R_EARTH * Math.asin(Math.sqrt(a));
+}
+function bearing(lat1, lon1, lat2, lon2) {
+  const dl = rad(lon2 - lon1);
+  const x = Math.sin(dl) * Math.cos(rad(lat2));
+  const y = Math.cos(rad(lat1)) * Math.sin(rad(lat2)) - Math.sin(rad(lat1)) * Math.cos(rad(lat2)) * Math.cos(dl);
+  return (deg(Math.atan2(x, y)) + 360) % 360;
+}
+function elevAngle(D, h1, h2, R) {          // elevation angle on a sphere of radius R
+  if (D <= 0) return 90;
+  const th = D / R;
+  return deg(Math.atan2((R + h2) * Math.cos(th) - (R + h1), (R + h2) * Math.sin(th)));
+}
+const compass = az => ["N","NE","E","SE","S","SW","W","NW"][Math.floor(((az + 22.5) % 360) / 45)];
+
+// ---------- data ----------
+async function tryJson(url) {
+  const r = await fetch(url, { cache: "no-store" });     // no browser cache – always fresh data
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const text = await r.text();
+  try { return JSON.parse(text); }
+  catch { throw new Error("the answer is not JSON"); }
+}
+
+// We used to download all packets for 3 hours (thousands of lines, several MB) on every refresh.
+// Now we first ask only for the last minute – a small and fast answer. Only if there is
+// nothing there (the sonde is lost/landed) do we ask for the last 3 hours.
+async function sondehubQuery(serial, duration) {
+  const url = `https://api.v2.sondehub.org/sondes/telemetry?serial=${encodeURIComponent(serial)}&duration=${duration}`;
+  try { return await tryJson(url); }
+  catch (e) { throw new Error("SondeHub did not answer (" + e.message + ")"); }
+}
+
+async function fetchSonde(serial) {
+  const pick = data => {
+    const fr = data && (data[serial] || Object.values(data)[0]);
+    return fr && Object.keys(fr).length ? fr : null;
+  };
+  let frames = pick(await sondehubQuery(serial, "1m"));
+  if (!frames) frames = pick(await sondehubQuery(serial, "3h"));
+  if (!frames) return null;
+  const last = Object.keys(frames).sort().pop();
+  const f = frames[last];
+  if (f.lat == null || f.lon == null) return null;
+  return { lat: +f.lat, lon: +f.lon, alt: +(f.alt || 0), time: last,
+           serial: f.serial || serial, temp: f.temp, freq: f.frequency };
+}
+
+// Open-Meteo: Copernicus DEM 90 m, up to 100 points per request
+async function fetchElevations(lats, lons) {
+  const chunks = [];
+  for (let i = 0; i < lats.length; i += 100) {
+    const la = lats.slice(i, i + 100).map(v => v.toFixed(5)).join(",");
+    const lo = lons.slice(i, i + 100).map(v => v.toFixed(5)).join(",");
+    chunks.push(fetch(`https://api.open-meteo.com/v1/elevation?latitude=${la}&longitude=${lo}`)
+      .then(r => { if (!r.ok) throw new Error(`Open-Meteo: HTTP ${r.status}`); return r.json(); })
+      .then(j => j.elevation));
+  }
+  return (await Promise.all(chunks)).flat();
+}
+
+// Saving requests to Open-Meteo:
+//  - the terrain does not depend on the sonde altitude, only on the positions;
+//  - if the sonde has moved a little (< 1 km or < 1% of the distance), we use the old terrain;
+//  - on HTTP 429 (limit) we keep the old terrain and do not ask for 2 minutes.
+let elevBackoffUntil = 0;
+
+// ---------- local GeoTIFF (geotiff.js reads only the needed pieces of the file) ----------
+const GEOTIFF_SRC = [
+  "https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js",
+  "https://unpkg.com/geotiff@2.1.3/dist-browser/geotiff.js",
+  "geotiff.js",                                   // optional: a copy next to the page on your server
+];
+let dem = null;   // {image, ox, oy, rx, ry, w, h, nodata, name}
+
+async function openDem() {
+  if (!window.GeoTIFF) {
+    for (const src of GEOTIFF_SRC) { if (await loadScript(src) && window.GeoTIFF) break; }
+    if (!window.GeoTIFF) throw new Error("cannot load the geotiff.js library");
+  }
+  const file = $("demfile").files[0], url = $("demurl").value.trim();
+  if (!file && !url) throw new Error("choose a file or enter a URL");
+  const tiff = file ? await GeoTIFF.fromBlob(file) : await GeoTIFF.fromUrl(url);
+  const image = await tiff.getImage();
+  const keys = image.getGeoKeys ? image.getGeoKeys() : null;
+  if (keys && keys.ProjectedCSTypeGeoKey)
+    throw new Error("the file is in a projection (EPSG:" + keys.ProjectedCSTypeGeoKey + "); a geographic one, EPSG:4326, is needed");
+  const [ox, oy] = image.getOrigin(), [rx, ry] = image.getResolution();
+  const nd = image.getGDALNoData ? image.getGDALNoData() : null;
+  dem = { image, ox, oy, rx, ry, w: image.getWidth(), h: image.getHeight(),
+          nodata: nd, name: file ? file.name : url };
+  profile = null; hz = null; tileCache.clear();   // the terrain and the horizon must be read again
+  const bb = image.getBoundingBox();
+  $("deminfo").textContent = `✔ ${dem.name}: ${dem.w}×${dem.h} px, tiles ${image.getTileWidth()}×${image.getTileHeight()}, ` +
+    `${bb[1].toFixed(2)}–${bb[3].toFixed(2)}° N, ${bb[0].toFixed(2)}–${bb[2].toFixed(2)}° E`;
+}
+
+// GeoTIFF is stored in tiles (or strips). On every read geotiff.js decompresses
+// the WHOLE tile, even for 1 pixel. So we group the points by tile, read each
+// tile once and keep the last ones in a cache – around the receiver they are the same every time.
+const tileCache = new Map();      // "name|tc,tr" -> {c0, r0, w, data}
+const TILE_CACHE_MAX = 48;
+
+async function getTile(tc, tr) {
+  const key = dem.name + "|" + tc + "," + tr;
+  if (tileCache.has(key)) {                         // LRU: move it to the end
+    const t = tileCache.get(key); tileCache.delete(key); tileCache.set(key, t); return t;
+  }
+  const tw = dem.image.getTileWidth(), th = dem.image.getTileHeight();
+  const c0 = tc * tw, r0 = tr * th, c1 = Math.min(c0 + tw, dem.w), r1 = Math.min(r0 + th, dem.h);
+  const ras = await dem.image.readRasters({ window: [c0, r0, c1, r1], samples: [0] });
+  const t = { c0, r0, w: c1 - c0, data: ras[0] };
+  tileCache.set(key, t);
+  if (tileCache.size > TILE_CACHE_MAX) tileCache.delete(tileCache.keys().next().value);
+  return t;
+}
+
+async function fetchElevationsLocal(lats, lons) {
+  if (!dem) throw new Error("the GeoTIFF file is not loaded – choose it and press “Load”");
+  const tw = dem.image.getTileWidth(), th = dem.image.getTileHeight();
+  if (tw * th > 4e6) {
+    // huge tiles/strips (e.g. the whole file in one strip) -> better point by point
+    const out = [];
+    for (let i = 0; i < lats.length; i++) {
+      const c = Math.floor((lons[i] - dem.ox) / dem.rx), r = Math.floor((lats[i] - dem.oy) / dem.ry);
+      if (c < 0 || r < 0 || c >= dem.w || r >= dem.h) { out.push(NaN); continue; }
+      const v = (await dem.image.readRasters({ window: [c, r, c + 1, r + 1], samples: [0] }))[0][0];
+      out.push((dem.nodata != null && v === dem.nodata) || v < -1000 ? NaN : v);
+    }
+    return out;
+  }
+  const pts = lats.map((la, i) => {
+    const c = Math.floor((lons[i] - dem.ox) / dem.rx), r = Math.floor((la - dem.oy) / dem.ry);
+    return (c < 0 || r < 0 || c >= dem.w || r >= dem.h) ? null : { c, r, tc: Math.floor(c / tw), tr: Math.floor(r / th) };
+  });
+  const tiles = new Map();
+  for (const p of pts) if (p) tiles.set(p.tc + "," + p.tr, [p.tc, p.tr]);
+  for (const [k, [tc, tr]] of tiles) tiles.set(k, await getTile(tc, tr));   // each tile – once
+  return pts.map(p => {
+    if (!p) return NaN;                                                     // outside the file
+    const t = tiles.get(p.tc + "," + p.tr);
+    const v = t.data[(p.r - t.r0) * t.w + (p.c - t.c0)];
+    return (dem.nodata != null && v === dem.nodata) || v < -1000 ? NaN : v;
+  });
+}
+
+// Distances of the points along the path: dense near the receiver, sparse farther away.
+//  GeoTIFF: every pixel for the first 25 km, then the step grows up to 500 m;
+//           the last 3 km to the sonde dense again (important at landing).
+//  Open-Meteo: 200 points (because of the limit), denser towards the receiver (t^1.5).
+function pathDistances(D, local, lat) {
+  D = Math.max(D, 1);
+  if (!local) {
+    const n = 200;
+    return Array.from({ length: n }, (_, i) => D * Math.pow(i / (n - 1), 1.5));
+  }
+  const px = Math.max(30, Math.min(Math.abs(dem.rx) * 111320 * Math.cos(rad(lat)), Math.abs(dem.ry) * 111320));
+  const out = [0];
+  let d = 0;
+  for (;;) {
+    let step = d < 25000 ? px : Math.min(500, px + (d - 25000) * 0.005);
+    if (D - d < 3000) step = Math.min(step, 2 * px);
+    d += step;
+    if (d >= D) break;
+    out.push(d);
+  }
+  out.push(D);
+  return out;
+}
+
+async function getProfile(rxLat, rxLon, snLat, snLon) {
+  // GeoTIFF is chosen but not loaded yet -> use Open-Meteo for now
+  const local = $("uselocal").checked && !!dem;
+  const rxKey = rxLat.toFixed(5) + "," + rxLon.toFixed(5) + (local ? "|" + (dem && dem.name) : "|om");
+  const D = distance(rxLat, rxLon, snLat, snLon);
+  const same = profile && profile.rxKey === rxKey;
+  const moved = same ? distance(profile.snLat, profile.snLon, snLat, snLon) : Infinity;
+  const reuse = stale => ({ ...profile, stale, dist: profile.dist.map(d => d * D / profile.D) });
+
+  // the local file has no limit -> it is read when the target moves > 100 m
+  // the hand-set transmitter moves rarely and precisely -> there the terrain is always read again (>10 m)
+  const thr = isTx() ? 10 : local ? 100 : Math.max(1000, 0.01 * D);
+  if (same && moved < thr) return reuse(false);
+
+  const ds = pathDistances(D, local, rxLat);
+  const Dn = ds[ds.length - 1];
+  const lats = ds.map(d => rxLat + (snLat - rxLat) * d / Dn);
+  const lons = ds.map(d => rxLon + (snLon - rxLon) * d / Dn);
+
+  if (local) {
+    const elev = await fetchElevationsLocal(lats, lons);
+    profile = { rxKey, snLat, snLon, D: Dn, dist: ds, elev, time: Date.now(), stale: false };
+    return profile;
+  }
+
+  if (Date.now() < elevBackoffUntil) {
+    if (same) return reuse(true);
+    throw new Error(`Open-Meteo is refusing requests for now (limit). Try again in ${Math.ceil((elevBackoffUntil - Date.now()) / 1000)} s.`);
+  }
+
+  let elev;
+  try { elev = await fetchElevations(lats, lons); }
+  catch (e) {
+    if (/429/.test(e.message)) {
+      elevBackoffUntil = Date.now() + 120000;
+      if (same) return reuse(true);
+      throw new Error("Open-Meteo: request limit reached (HTTP 429). Try again in 2 minutes.");
+    }
+    throw e;
+  }
+  profile = { rxKey, snLat, snLon, D: Dn, dist: ds, elev, time: Date.now(), stale: false };
+  return profile;
+}
+
+// ---------- map (Leaflet is loaded from several CDNs; the program works without it too) ----------
+const LEAFLET_SRC = [
+  "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js",
+  "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js",
+  "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
+  "leaflet.js",                                   // optional: a copy next to the page on your server
+];
+function loadScript(src) {
+  return new Promise(res => {
+    const s = document.createElement("script");
+    s.src = src; s.onload = () => res(true); s.onerror = () => res(false);
+    document.head.appendChild(s);
+  });
+}
+const leafletFailures = [];
+async function loadLeaflet() {
+  for (const src of LEAFLET_SRC) {
+    if (window.L) return true;
+    const ok = await loadScript(src);
+    if (ok && window.L) { console.log("Leaflet loaded from", src); return true; }
+    leafletFailures.push(`${src} – ${ok ? "loaded, but without L" : "does not load"}`);
+  }
+  return false;
+}
+
+let map = null, rxMarker = null, snMarker = null, line = null, fitted = false;
+
+function rxLatLon() {
+  // empty/invalid field -> default values (otherwise Leaflet breaks with NaN)
+  let la = parseFloat(String($("rxlat").value).replace(",", "."));
+  let lo = parseFloat(String($("rxlon").value).replace(",", "."));
+  if (!isFinite(la) || la < -90 || la > 90) { la = 42.0; $("rxlat").value = la; }
+  if (!isFinite(lo) || lo < -180 || lo > 180) { lo = 23.0; $("rxlon").value = lo; }
+  return [la, lo];
+}
+
+function initMap() {
+  map = L.map("map").setView(rxLatLon(), 8);
+  // Several map sources + automatic switching if one does not work
+  const opt = { maxZoom: 18, referrerPolicy: "strict-origin-when-cross-origin" };
+  const layers = {
+    "OpenStreetMap": L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      { ...opt, attribution: "© OpenStreetMap" }),
+    "Topographic": L.tileLayer("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+      { ...opt, maxZoom: 17, attribution: "© OpenStreetMap, SRTM | © OpenTopoMap (CC-BY-SA)" }),
+    "Light (CARTO)": L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+      { ...opt, subdomains: "abcd", attribution: "© OpenStreetMap © CARTO" }),
+    "Satellite (Esri)": L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      { ...opt, attribution: "© Esri" }),
+  };
+  const order = Object.values(layers);
+  let current = 0, errors = 0;
+  order.forEach((ly, i) => ly.on("tileerror", () => {
+    if (i !== current || ++errors < 6) return;          // 6 errors in a row -> the next source
+    map.removeLayer(ly); errors = 0;
+    current = (current + 1) % order.length;
+    order[current].addTo(map);
+  }));
+  order.forEach((ly, i) => ly.on("tileload", () => { if (i === current) errors = 0; }));
+  map.on("baselayerchange", e => { current = order.indexOf(e.layer); errors = 0; });
+  order[0].addTo(map);
+  L.control.layers(layers).addTo(map);
+  const icon = c => L.divIcon({ className: "", iconSize: [16, 16],
+    html: `<div style="width:16px;height:16px;border-radius:50%;background:${c};border:2px solid #fff;box-shadow:0 0 3px #0008"></div>` });
+  rxMarker = L.marker(rxLatLon(), { icon: icon("#2563eb") }).addTo(map).bindTooltip("Receiver");
+  snMarker = L.marker([0, 0], { icon: icon("#dc2626") }).bindTooltip("Sonde");
+  line = L.polyline([], { color: "green", weight: 2 }).addTo(map);
+  map.on("click", e => {
+    $("rxlat").value = e.latlng.lat.toFixed(5);
+    $("rxlon").value = e.latlng.lng.toFixed(5);
+    update();
+  });
+  // right click (on a phone – long press): transmitter
+  map.on("contextmenu", e => {
+    $("txlat").value = e.latlng.lat.toFixed(5);
+    $("txlon").value = e.latlng.lng.toFixed(5);
+    if (!$("modeT").checked) { $("modeT").checked = true; showMode(); }
+    update();
+  });
+}
+
+// ---------- target: a sonde or a hand-set transmitter ----------
+const isTx = () => $("modeT").checked;
+function txLatLon() {
+  let la = parseFloat(String($("txlat").value).replace(",", "."));
+  let lo = parseFloat(String($("txlon").value).replace(",", "."));
+  if (!isFinite(la) || la < -90 || la > 90) { la = 42.5636; $("txlat").value = la; }
+  if (!isFinite(lo) || lo < -180 || lo > 180) { lo = 23.2783; $("txlon").value = lo; }
+  return [la, lo];
+}
+function target() {
+  if (isTx()) { const [lat, lon] = txLatLon(); return { lat, lon, tx: true, name: "Transmitter", the: "The transmitter" }; }
+  return sonde ? { ...sonde, tx: false, name: "Sonde", the: "The sonde" } : null;
+}
+function showMode() {
+  $("sondebox").style.display = isTx() ? "none" : "flex";
+  $("txbox").style.display = isTx() ? "flex" : "none";
+  if (snMarker) snMarker.setTooltipContent(isTx() ? "Transmitter" : "Sonde");
+}
+
+// ---------- main logic ----------
+function msg(el, cls, html) { $(el).innerHTML = html ? `<div class="msg ${cls}">${html}</div>` : ""; }
+
+let refreshing = false, lastFetchAt = null;
+async function refresh(manual = true) {
+  if (isTx()) { await update(); return; }         // hand-set transmitter – nothing to download
+  if (refreshing) return;                         // auto refreshes do not pile up
+  const serial = $("serial").value.trim();
+  if (!serial) { msg("status", "info", "Enter a serial number."); return; }
+  refreshing = true;
+  saveCfg();
+  $("go").disabled = true;
+  if (manual) msg("status", "info", "Loading…");
+  try {
+    const s = await fetchSonde(serial);
+    if (!s) { msg("status", "warn", `No data for <b>${serial}</b> in the last 3 hours.`); return; }
+    if (sonde && sonde.serial !== s.serial) fitted = false;
+    sonde = s;
+    lastFetchAt = new Date();
+    if (s.freq) $("freq").value = (+s.freq).toFixed(2);
+    if (manual) msg("status", "", "");
+    await update();
+  } catch (e) {
+    msg("status", "bad", "Error: " + e.message);
+  } finally {
+    refreshing = false;
+    $("go").disabled = false;
+  }
+}
+
+// Only one computation at a time: if a new one comes (auto refresh, slider…)
+// while the old one is still reading the file, it runs once after it, not in parallel.
+let updRunning = false, updPending = false;
+async function update() {
+  if (updRunning) { updPending = true; return; }
+  updRunning = true;
+  try { do { updPending = false; await doUpdate(); } while (updPending); }
+  finally { updRunning = false; }
+}
+
+async function doUpdate() {
+  saveCfg();
+  const [rxLat, rxLon] = rxLatLon();
+  if (map) rxMarker.setLatLng([rxLat, rxLon]);
+  const T = target();
+  if (!T) {
+    if (map) { snMarker.remove(); line.setLatLngs([]); }
+    updateHorizon(rxLat, rxLon, null, null);
+    return;
+  }
+
+  if (map) {
+    snMarker.setLatLng([T.lat, T.lon]).addTo(map);
+    line.setLatLngs([[rxLat, rxLon], [T.lat, T.lon]]);
+    if (!fitted) { map.fitBounds(line.getBounds(), { padding: [40, 40], maxZoom: 13 }); fitted = true; }
+  }
+
+  let p;
+  try { p = await getProfile(rxLat, rxLon, T.lat, T.lon); }
+  catch (e) { msg("status", "bad", "Cannot get the elevations: " + e.message); return; }
+
+  // success -> clear old messages; the warnings below replace them when needed
+  if ($("uselocal").checked && !dem)
+    msg("status", "info", "The GeoTIFF file is not loaded yet – for now the terrain is from Open-Meteo. Choose the file and press “Load”.");
+  else msg("status", "", "");
+  if (p.stale) msg("status", "warn",
+    `Open-Meteo has limited the requests for now – the terrain is from ${Math.max(1, Math.round((Date.now() - p.time) / 60000))} min ago and may not lie exactly on the new line.`);
+
+  // missing points (outside the GeoTIFF file / nodata)
+  if (isNaN(p.elev[0])) { msg("status", "bad", "The receiver is outside the GeoTIFF file (or there is no data there)."); return; }
+  const missing = p.elev.filter(v => isNaN(v)).length;
+  if (missing) {
+    const minValid = Math.min(...p.elev.filter(v => !isNaN(v)));
+    p = { ...p, elev: p.elev.map(v => isNaN(v) ? minValid : v) };
+    msg("status", "warn", `⚠️ ${missing} of ${p.dist.length} points along the path are outside the GeoTIFF file – the terrain there is unknown and the result is not reliable.`);
+  }
+
+  const n = p.dist.length;
+  const k = +$("k").value, antH = +$("anth").value || 0, f = +$("freq").value || 403;
+  const lambda = C_LIGHT / (f * 1e6), Reff = k * R_EARTH;
+  const D = p.dist[n - 1];
+  const altCorr = +$("altcorr").value || 0;
+  const txH = +$("txh").value || 0, txAgl = $("txref").value === "agl";
+  const rxAlt = p.elev[0] + antH;
+  // sonde: GPS (ellipsoid) -> above sea level; transmitter: above the terrain or above sea level
+  const snAlt = T.tx ? (txAgl ? p.elev[n - 1] + txH : txH) : T.alt + altCorr;
+
+  const corr = [], los = [], fres = [], clear = [];
+  for (let i = 0; i < n; i++) {
+    const d = p.dist[i];
+    corr.push(p.elev[i] + d * (D - d) / (2 * Reff));
+    los.push(D > 0 ? rxAlt + (snAlt - rxAlt) * d / D : rxAlt);
+    fres.push(D > 0 ? Math.sqrt(lambda * d * (D - d) / D) : 0);
+    clear.push(los[i] - corr[i]);
+  }
+  // the end points are not checked (the antenna / the sonde itself)
+  let blocked = 0, inFres = 0, minClear = Infinity, minI = 1;
+  for (let i = 1; i < n - 1; i++) {
+    if (clear[i] < 0) blocked++;
+    if (clear[i] < 0.6 * fres[i]) inFres++;
+    if (clear[i] < minClear) { minClear = clear[i]; minI = i; }
+  }
+
+  const ang = elevAngle(D, rxAlt, snAlt, Reff);
+  const angGeo = elevAngle(D, rxAlt, snAlt, R_EARTH);
+  const az = bearing(rxLat, rxLon, T.lat, T.lon);
+  let tgtStat, lastStat;
+  if (T.tx) {
+    tgtStat = ["Transmitter", `${snAlt.toFixed(0)} m`,
+      txAgl ? `terrain ${p.elev[n - 1].toFixed(0)} + ${txH} m` : `above sea level (terrain ${p.elev[n - 1].toFixed(0)} m)`];
+    lastStat = ["Range over a smooth Earth", `${(Math.sqrt(2 * Reff) * (Math.sqrt(Math.max(rxAlt - p.elev[0], 0)) +
+      Math.sqrt(Math.max(snAlt - p.elev[n - 1], 0))) / 1000).toFixed(0)} km`, "sum of the two radio horizons above the terrain"];
+  } else {
+    const ageS = Math.round((Date.now() - Date.parse(T.time)) / 1000);
+    const age = isNaN(ageS) ? T.time : ageS < 120 ? `${ageS} s ago` : `${Math.round(ageS / 60)} min ago`;
+    tgtStat = ["Sonde", `${snAlt.toFixed(0)} m`,
+      `GPS ${T.alt.toFixed(0)} m ${altCorr >= 0 ? "+" : "−"} ${Math.abs(altCorr)}` +
+      (T.temp != null ? ` · ${(+T.temp).toFixed(1)} °C` : "")];
+    lastStat = ["Last packet", age, `${T.serial} · asked at ${lastFetchAt ? lastFetchAt.toLocaleTimeString("en-GB") : "–"}`];
+  }
+
+  $("stats").innerHTML = [
+    ["Azimuth", `${az.toFixed(1)}° ${compass(az)}`],
+    ["Elevation angle", `${ang.toFixed(2)}°`, `geometric ${angGeo.toFixed(2)}°`],
+    ["Distance", `${(D / 1000).toFixed(1)} km`],
+    tgtStat,
+    ["Antenna (receiver)", `${rxAlt.toFixed(0)} m`, `terrain ${p.elev[0].toFixed(0)} + ${antH} m`],
+    lastStat,
+  ].map(([t, v, s]) => `<div class="stat"><span>${t}</span><b>${v}</b><span>${s || ""}</span></div>`).join("");
+
+  let v;
+  if (blocked) v = ["bad", `❌ The line is blocked at ${blocked} of ${n - 2} points. The highest obstacle is ${(-minClear).toFixed(0)} m above the ray, ${(p.dist[minI] / 1000).toFixed(1)} km from you.`];
+  else if (inFres) v = ["warn", `🟡 There is line of sight, but terrain enters the Fresnel zone (${inFres} points). Minimum clearance ${minClear.toFixed(0)} m – expect attenuation.`];
+  else v = ["ok", `✅ Clear line of sight. Minimum clearance ${minClear.toFixed(0)} m.`];
+  if (ang < 0) v[1] += ` ${T.the} is below the radio horizon (${ang.toFixed(2)}°).`;
+  else if (ang < 1) v[1] += " The angle is below 1° – trees and buildings may get in the way.";
+  v[1] += `<br>📡 Point the antenna at <b>${az.toFixed(0)}° (${compass(az)})</b> and <b>${ang.toFixed(1)}°</b> up.`;
+  msg("verdict", v[0], v[1]);
+
+  // ----- horizon profile (only with GeoTIFF) -----
+  updateHorizon(rxLat, rxLon, az, ang, T);
+
+  // ----- preparing the view -----
+  const lbl = { rx: `Receiver ${rxAlt.toFixed(0)} m`, sn: `${T.name} ${snAlt.toFixed(0)} m` };
+  let V;
+  if (!$("real").checked) {
+    // k-model: an Earth of radius k·R (bulge on the terrain), straight ray
+    V = { real: false, dist: p.dist, fres, clear, terrain: corr, ray: los, ...lbl,
+          yTitle: "Altitude above sea level (m)",
+          legend: [["#a0522d", 0, `Terrain + bulge (k = ${k.toFixed(2)})`],
+                   ["#1f8a4c", 1, "Ray (straight in the k-model)"],
+                   ["rgba(31,138,76,.35)", 2, "60% of the 1st Fresnel zone"]] };
+    $("charthint").textContent =
+      "k-model: the refraction is “hidden” in a flatter Earth (radius k·R), so the ray is straight. " +
+      "Red = obstacles.";
+  } else {
+    // Real geometry in the receiver's frame: its horizon is horizontal,
+    // the Earth (radius R) drops by d²/2R, the ray is an arc of radius k·R/(k−1).
+    const Rr = k > 1.0001 ? k * R_EARTH / (k - 1) : Infinity;
+    const drop = d => d * d / (2 * R_EARTH);
+    const bend = d => (isFinite(Rr) ? d * d / (2 * Rr) : 0);
+    const snY = snAlt - drop(D);
+    const tanA = D > 0 ? (snY - rxAlt + bend(D)) / D : 0;   // initial slope of the ray
+    const tanB = D > 0 ? (snY - rxAlt) / D : 0;             // straight chord
+    V = { real: true, dist: p.dist, fres, clear, ...lbl,
+          earth:   p.dist.map(d => -drop(d)),
+          terrain: p.dist.map((d, i) => p.elev[i] - drop(d)),
+          ray:     p.dist.map(d => rxAlt + d * tanA - bend(d)),
+          chord:   p.dist.map(d => rxAlt + d * tanB),
+          horizon: p.dist.map(() => rxAlt),
+          yTitle: "Height relative to the receiver's horizon (m)",
+          legend: [["#8a96a3", 0, "Earth (sea level, R = 6371 km)"],
+                   ["#a0522d", 0, "Terrain"],
+                   ["#2563eb", 0, `Real ray (k = ${k.toFixed(2)})`],
+                   ["#6b7280", 1, "Straight chord (no refraction)"],
+                   ["#b0b7c0", 1, "Receiver's horizon"],
+                   ["rgba(37,99,235,.3)", 2, "60% of the 1st Fresnel zone"]] };
+    $("charthint").textContent =
+      `Real geometry: the Earth curves down from the receiver (at ${(D / 1000).toFixed(0)} km it is ` +
+      `${drop(D).toFixed(0)} m below your horizon), and refraction bends the ray towards the Earth ` +
+      `(${bend(D / 2) > 0 ? (bend(D) / 4).toFixed(0) : 0} m above the chord in the middle). ` +
+      "The vertical scale is strongly stretched. Red = obstacles.";
+  }
+  draw(V);
+}
+
+// ---------- chart ----------
+function niceTicks(min, max, n) {
+  const step0 = (max - min) / n, mag = 10 ** Math.floor(Math.log10(step0));
+  const step = [1, 2, 5, 10].map(x => x * mag).find(x => x >= step0);
+  const out = [];
+  for (let v = Math.ceil(min / step) * step; v <= max + 1e-9; v += step) out.push(v);
+  return out;
+}
+
+let lastView = null;
+function draw(V) {
+  lastView = V;
+  const { dist, fres, clear, terrain, ray } = V;
+  const n = dist.length;
+  const cv = $("chart"), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+
+  const m = { l: 64, r: 15, t: 15, b: 40 };
+  const D = dist[n - 1] / 1000;
+  const up = ray.map((v, i) => v + 0.6 * fres[i]);
+  const lo = Math.min(...(V.earth || terrain));
+  const hi = Math.max(...terrain, ...up, ...(V.chord || []), ...(V.horizon || []));
+  const span = (hi - lo) || 1;
+  const yMin = lo - span * 0.05, yMax = hi + span * 0.25;   // room at the top for the legend
+  const X = d => m.l + (d / 1000) / (D || 1) * (W - m.l - m.r);
+  const Y = h => H - m.b - (h - yMin) / (yMax - yMin) * (H - m.t - m.b);
+  const bottom = H - m.b;
+
+  // grid and labels
+  g.font = "12px system-ui"; g.fillStyle = "#6b7280"; g.strokeStyle = "#e5e7eb"; g.lineWidth = 1;
+  g.textAlign = "right"; g.textBaseline = "middle";
+  niceTicks(yMin, yMax, 6).forEach(v => {
+    g.beginPath(); g.moveTo(m.l, Y(v)); g.lineTo(W - m.r, Y(v)); g.stroke();
+    g.fillText(v.toFixed(0) + " m", m.l - 6, Y(v));
+  });
+  g.textAlign = "center"; g.textBaseline = "top";
+  niceTicks(0, D, 8).forEach(v => {
+    const x = m.l + v / (D || 1) * (W - m.l - m.r);
+    g.beginPath(); g.moveTo(x, m.t); g.lineTo(x, H - m.b); g.stroke();
+    g.fillText(v + " km", x, H - m.b + 6);
+  });
+
+  const path = (xs, ys) => { g.beginPath(); xs.forEach((x, i) => i ? g.lineTo(X(x), Y(ys[i])) : g.moveTo(X(x), Y(ys[i]))); };
+
+  const line = (ys, color, width, dash) => {
+    path(dist, ys); g.setLineDash(dash || []); g.strokeStyle = color; g.lineWidth = width; g.stroke(); g.setLineDash([]);
+  };
+
+  // the Earth (only in real geometry): the body below sea level
+  if (V.earth) {
+    path(dist, V.earth);
+    g.lineTo(X(dist[n - 1]), bottom); g.lineTo(X(0), bottom); g.closePath();
+    g.fillStyle = "#dde3ea"; g.fill();
+  }
+
+  // Fresnel (around the ray)
+  g.beginPath();
+  dist.forEach((d, i) => g.lineTo(X(d), Y(up[i])));
+  for (let i = n - 1; i >= 0; i--) g.lineTo(X(dist[i]), Y(ray[i] - 0.6 * fres[i]));
+  g.closePath(); g.fillStyle = V.real ? "rgba(37,99,235,.13)" : "rgba(31,138,76,.13)"; g.fill();
+
+  // terrain (down to sea level or to the bottom)
+  path(dist, terrain);
+  if (V.earth) for (let i = n - 1; i >= 0; i--) g.lineTo(X(dist[i]), Y(V.earth[i]));
+  else { g.lineTo(X(dist[n - 1]), bottom); g.lineTo(X(0), bottom); }
+  g.closePath(); g.fillStyle = "rgba(160,82,45,.75)"; g.fill();
+  line(terrain, "#7a3b1d", 1);
+  if (V.earth) line(V.earth, "#8a96a3", 1.5);
+
+  // helper lines and the ray
+  if (V.horizon) line(V.horizon, "#b0b7c0", 1, [3, 4]);
+  if (V.chord) line(V.chord, "#6b7280", 1.5, [7, 5]);
+  if (V.real) line(ray, "#2563eb", 2.2);
+  else line(ray, "#1f8a4c", 2, [7, 5]);
+
+  // obstacles
+  g.fillStyle = "#dc2626";
+  for (let i = 1; i < n - 1; i++)
+    if (clear[i] < 0) { g.beginPath(); g.arc(X(dist[i]), Y(terrain[i]), 2.5, 0, 7); g.fill(); }
+
+  // receiver and sonde
+  [[0, ray[0], "#2563eb", V.rx, "left"], [dist[n - 1], ray[n - 1], "#dc2626", V.sn, "right"]]
+    .forEach(([d, h, c, t, al]) => {
+      g.fillStyle = c; g.beginPath(); g.arc(X(d), Y(h), 6, 0, 7); g.fill();
+      g.font = "bold 12px system-ui"; g.textAlign = al; g.textBaseline = "bottom";
+      g.fillText(t, X(d) + (al === "left" ? 8 : -8), Y(h) - 6);
+    });
+
+  // Y axis title
+  g.save(); g.translate(13, (m.t + bottom) / 2); g.rotate(-Math.PI / 2);
+  g.fillStyle = "#6b7280"; g.font = "11px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(V.yTitle, 0, 0); g.restore();
+
+  // legend
+  g.font = "12px system-ui"; g.textBaseline = "middle"; g.textAlign = "left";
+  let lx = m.l + 10, ly = m.t + 10;
+  V.legend.forEach(([c, kind, t]) => {
+    const w = 26 + g.measureText(t).width + 18;
+    if (lx + w > W - m.r) { lx = m.l + 10; ly += 18; }
+    if (kind === 2) { g.fillStyle = c; g.fillRect(lx, ly - 5, 20, 10); }
+    else { g.beginPath(); g.setLineDash(kind ? [5, 3] : []); g.moveTo(lx, ly); g.lineTo(lx + 20, ly);
+           g.strokeStyle = c; g.lineWidth = 2.5; g.stroke(); g.setLineDash([]); }
+    g.fillStyle = "#1d2330"; g.fillText(t, lx + 26, ly);
+    lx += w;
+  });
+}
+
+// ---------- horizon profile ----------
+// For every azimuth 0..359° we look for the largest apparent terrain angle within the chosen radius:
+//   angle = atan((h − h_antenna)/d − d/(2·k·R))
+// The terrain is read with two requests to the file: 8 km around you at full resolution
+// and the whole radius coarser (~250 m), then everything is computed in memory.
+let hz = null, hzBusy = false, hzLast = null;
+
+async function readDemWindow(lat, lon, radius, maxPx) {
+  const mLat = 111320, mLon = 111320 * Math.cos(rad(lat));
+  const colOf = x => (x - dem.ox) / dem.rx, rowOf = y => (y - dem.oy) / dem.ry;
+  const c0 = Math.max(0, Math.floor(colOf(lon - radius / mLon)));
+  const c1 = Math.min(dem.w, Math.ceil(colOf(lon + radius / mLon)));
+  const ra = rowOf(lat + radius / mLat), rb = rowOf(lat - radius / mLat);
+  const r0 = Math.max(0, Math.floor(Math.min(ra, rb)));
+  const r1 = Math.min(dem.h, Math.ceil(Math.max(ra, rb)));
+  if (c1 <= c0 || r1 <= r0) return null;
+  const W = c1 - c0, H = r1 - r0, s = Math.min(1, maxPx / Math.max(W, H));
+  const w = Math.max(1, Math.round(W * s)), h = Math.max(1, Math.round(H * s));
+  const ras = await dem.image.readRasters({ window: [c0, r0, c1, r1], width: w, height: h,
+                                             samples: [0], resampleMethod: "nearest" });
+  return { c0, r0, W, H, w, h, data: ras[0], colOf, rowOf };
+}
+
+function winGet(win, lat, lon) {
+  if (!win) return NaN;
+  const c = Math.floor((win.colOf(lon) - win.c0) * win.w / win.W);
+  const r = Math.floor((win.rowOf(lat) - win.r0) * win.h / win.H);
+  if (c < 0 || r < 0 || c >= win.w || r >= win.h) return NaN;
+  const v = win.data[r * win.w + c];
+  return (dem.nodata != null && v === dem.nodata) || v < -1000 ? NaN : v;
+}
+
+// The slowest part is reading the file (especially by URL – many HTTP requests), not the computing.
+// So: the radius is selectable (40 km by default), the near window is only 8 km.
+async function computeHorizon(lat, lon, rangeKm, stepDeg) {
+  const key = [lat.toFixed(5), lon.toFixed(5), dem.name, rangeKm, stepDeg].join("|");
+  if (hz && hz.key === key) return hz;
+  if (hzBusy) return null;
+  hzBusy = true;
+  const t0 = Date.now();
+  $("hzhint").textContent = `Reading the terrain within ${rangeKm} km…`;
+  try {
+    const R = rangeKm * 1000, nearR = Math.min(8000, R);
+    const near = await readDemWindow(lat, lon, nearR, 400);          // full resolution
+    // ~250 m per pixel at 100–150 km, finer at a smaller radius
+    const far = R > nearR ? await readDemWindow(lat, lon, R, Math.max(700, Math.round(R / 125))) : null;
+    $("hzhint").textContent = "Computing…";
+    const ds = [];
+    for (let d = 60; d <= R; d += d < 5000 ? 60 : d < 20000 ? 150 : 400) ds.push(d);
+    const mLat = 111320, mLon = 111320 * Math.cos(rad(lat));
+    const nAz = Math.round(360 / stepDeg), h = [];
+    for (let i = 0; i < nAz; i++) {
+      const a = rad(i * stepDeg), s = Math.sin(a), c = Math.cos(a), row = new Float32Array(ds.length);
+      for (let j = 0; j < ds.length; j++) {
+        const la = lat + ds[j] * c / mLat, lo = lon + ds[j] * s / mLon;
+        let v = ds[j] < nearR - 200 ? winGet(near, la, lo) : NaN;
+        if (isNaN(v)) v = winGet(far, la, lo);
+        row[j] = v;
+      }
+      h.push(row);
+    }
+    hz = { key, ds, h, stepDeg, near, ground: winGet(near, lat, lon), secs: (Date.now() - t0) / 1000 };
+    return hz;
+  } finally { hzBusy = false; }
+}
+
+// ---------- buildings from OpenStreetMap ----------
+// The Overpass API returns the outlines of the buildings around the receiver. Height:
+//   height (m)  ->  otherwise building:levels × 3 m  ->  otherwise 8 m by default.
+// The base of the building is taken from the DEM; the building the receiver itself is in is skipped.
+let bld = null, bldBusy = false, bldErr = null;
+
+// The main Overpass server is often overloaded (502/504/429) -> we try mirrors.
+const OVERPASS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+];
+
+async function overpassQuery(q) {
+  const errs = [];
+  for (const url of OVERPASS) {
+    try {
+      const r = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(q),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return await r.json();
+    } catch (e) { errs.push(new URL(url).host + ": " + e.message); }
+  }
+  throw new Error("Overpass did not answer (" + errs.join("; ") + ")");
+}
+
+async function fetchBuildings(lat, lon, R) {
+  const key = lat.toFixed(4) + "," + lon.toFixed(4) + "|" + R;
+  if (bld && bld.key === key) return bld;
+  // buildings hardly change -> keep them in the browser for 7 days so as not to ask Overpass again
+  try {
+    const c = JSON.parse(localStorage.getItem("sonde_bld") || "null");
+    if (c && c.key === key && Date.now() - c.t < 7 * 864e5) { bld = { key, list: c.list }; return bld; }
+  } catch (e) {}
+  if (bldBusy) return null;
+  bldBusy = true; bldErr = null;
+  try {
+    const q = `[out:json][timeout:25];(way["building"](around:${R},${lat},${lon});` +
+              `relation["building"](around:${R},${lat},${lon}););out tags geom;`;
+    const j = await overpassQuery(q);
+    const list = [];
+    for (const el of j.elements || []) {
+      const rings = [];
+      if (el.type === "way" && el.geometry) rings.push(el.geometry);
+      else if (el.type === "relation" && el.members)
+        el.members.forEach(m => { if (m.role === "outer" && m.geometry) rings.push(m.geometry); });
+      if (!rings.length) continue;
+      const t = el.tags || {};
+      let h = parseFloat(t.height), src = "height";
+      if (!isFinite(h)) { const lv = parseFloat(t["building:levels"]); if (isFinite(lv)) { h = lv * 3; src = "levels"; } }
+      if (!isFinite(h)) { h = 8; src = "default"; }
+      rings.forEach(g => list.push({ ring: g.map(p => [p.lat, p.lon]), h, src }));
+    }
+    bld = { key, list };
+    try { localStorage.setItem("sonde_bld", JSON.stringify({ key, t: Date.now(), list })); } catch (e) {}
+    return bld;
+  } catch (e) { bldErr = e.message; return null; }
+  finally { bldBusy = false; }
+}
+
+function pointInPoly(x, y, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+// The angle at which the buildings hide the sky, in 0.5° steps of azimuth
+function buildingAngles(B, lat, lon, hAnt, groundAt) {
+  const mLat = 111320, mLon = 111320 * Math.cos(rad(lat));
+  const ang = new Float32Array(720).fill(-90), dist = new Float32Array(720);
+  let n = 0, nDef = 0, nLev = 0, own = 0;
+  const azOf = (x, y) => (deg(Math.atan2(x, y)) + 360) % 360;
+  for (const b of B.list) {
+    const pts = b.ring.map(([la, lo]) => [(lo - lon) * mLon, (la - lat) * mLat]);
+    if (pointInPoly(0, 0, pts)) { own++; continue; }        // the building you are in
+    let cla = 0, clo = 0;
+    b.ring.forEach(([la, lo]) => { cla += la; clo += lo; });
+    cla /= b.ring.length; clo /= b.ring.length;
+    const top = groundAt(cla, clo) + b.h;
+    n++; if (b.src === "default") nDef++; if (b.src === "levels") nLev++;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
+      let da = Math.abs(azOf(x2, y2) - azOf(x1, y1)); if (da > 180) da = 360 - da;
+      const steps = Math.max(1, Math.ceil(da * 4), Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 5));
+      for (let s = 0; s <= steps; s++) {
+        const x = x1 + (x2 - x1) * s / steps, y = y1 + (y2 - y1) * s / steps, d = Math.hypot(x, y);
+        if (d < 3) continue;
+        const e = deg(Math.atan((top - hAnt) / d));
+        const bin = Math.floor(azOf(x, y) * 2) % 720;
+        if (e > ang[bin]) { ang[bin] = e; dist[bin] = d; }
+      }
+    }
+  }
+  return { ang, dist, n, nDef, nLev, own };
+}
+
+async function updateHorizon(lat, lon, az, ang, T) {
+  hzArgs = [lat, lon, az, ang, T];
+  const nm = T ? T.name : "Sonde", the = T ? T.the : "The sonde";
+  const cv = $("hzc");
+  const off = txt => { hzLast = null; cv.getContext("2d").clearRect(0, 0, cv.width, cv.height); $("hzhint").textContent = txt; };
+  if (!$("hzon").checked) return off("Tick “Compute” to see the horizon (needs GeoTIFF).");
+  if (!dem || !$("uselocal").checked)
+    return off("The horizon profile needs a loaded GeoTIFF file (the “Terrain from a GeoTIFF file” box).");
+  let H;
+  try { H = await computeHorizon(lat, lon, +$("hzrange").value, +$("hzstep").value); }
+  catch (e) { $("hzhint").textContent = "Horizon: " + e.message; return; }
+  if (!H) return;                                   // another computation is already running
+  if (isNaN(H.ground)) { $("hzhint").textContent = "The receiver is outside the GeoTIFF file."; return; }
+
+  const Reff = (+$("k").value) * R_EARTH, hAnt = H.ground + (+$("anth").value || 0);
+  const ang360 = H.h.map(row => {
+    let mx = -90;
+    for (let j = 0; j < row.length; j++) {
+      const v = row[j], d = H.ds[j];
+      if (isNaN(v)) continue;
+      const e = deg(Math.atan((v - hAnt) / d - d / (2 * Reff)));
+      if (e > mx) mx = e;
+    }
+    return mx;
+  });
+  const st = H.stepDeg;
+
+  // buildings
+  let BA = null, bText = "";
+  if ($("bldon").checked) {
+    const B = await fetchBuildings(lat, lon, +$("bldr").value);
+    if (B) {
+      const groundAt = (la, lo) => { const v = winGet(H.near, la, lo); return isNaN(v) ? H.ground : v; };
+      BA = buildingAngles(B, lat, lon, hAnt, groundAt);
+      bText = ` Buildings (OSM, ${$("bldr").value} m): ${BA.n}` +
+              (BA.n ? `, of them ${BA.nDef} without a height → 8 m, ${BA.nLev} by levels × 3 m` : "") +
+              (BA.own ? `; the building you are in is skipped` : "") + ".";
+    } else if (bldErr) bText = ` Buildings: ${bldErr}.`;
+    else bText = " Buildings: loading…";
+  }
+
+  hzLast = { ang360, st, az, ang, bAng: BA && BA.ang, name: nm };
+  drawHorizon(hzLast);
+
+  // total horizon = the higher of terrain and buildings
+  const total = a => {
+    const tA = ang360[Math.round(a / st) % ang360.length];
+    return BA ? Math.max(tA, BA.ang[Math.floor(a * 2) % 720]) : tA;
+  };
+  const tot = []; for (let a = 0; a < 360; a += st) tot.push(total(a));
+  const iLo = tot.indexOf(Math.min(...tot)), iHi = tot.indexOf(Math.max(...tot));
+  const lowest = iLo * st, highest = iHi * st;
+  let t = `Most open: ${lowest}° ${compass(lowest)} (${tot[iLo].toFixed(1)}°). ` +
+          `Most closed: ${highest}° ${compass(highest)} (${tot[iHi].toFixed(1)}°). `;
+  if (az != null) {
+    const tA = ang360[Math.round(az / st) % ang360.length];
+    const bA = BA ? BA.ang[Math.floor(az * 2) % 720] : -90;
+    const hAz = Math.max(tA, bA), what = bA > tA ? "a building" : "the terrain";
+    t += ang >= hAz
+      ? `${the} is ${(ang - hAz).toFixed(1)}° ABOVE the obstacles in this direction.`
+      : `${the} is ${(hAz - ang).toFixed(1)}° BELOW ${what} in this direction – behind an obstacle.`;
+  }
+  $("hzhint").textContent = t + bText + ` (terrain up to ${$("hzrange").value} km, step ${st}°, k from the slider; ` +
+    `the file was read in ${H.secs.toFixed(1)} s)`;
+
+  // the buildings are still downloading -> redraw (with the newest data) as soon as they arrive
+  if ($("bldon").checked && !BA && !bldErr && !hzRetry)
+    hzRetry = setTimeout(() => { hzRetry = null; updateHorizon(...hzArgs); }, 1500);
+}
+let hzArgs = null, hzRetry = null;
+
+// ---------- horizon file for sondeshow.conf ----------
+// For every azimuth 0..359° (1° step): the angle of the terrain and (separately) of the buildings.
+// sondeshow decides by itself, from the distance to the sonde, which of the two to use.
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function exportHorizon() {
+  const say = t => { $("hzhint").textContent = t; };
+  if (!dem) return say("The horizon file needs a loaded GeoTIFF file (the “Terrain from a GeoTIFF file” box).");
+  const [lat, lon] = rxLatLon();
+  const rangeKm = +$("hzrange").value;
+  $("hzexport").disabled = true;
+  try {
+    for (let i = 0; hzBusy && i < 200; i++) await sleep(300);
+    const prev = hz;
+    const H = await computeHorizon(lat, lon, rangeKm, 1);
+    if (prev && prev !== H) hz = prev;               // do not spoil the chart's cache (it may be at 2°/5°)
+    if (!H) return say("The horizon is still being computed – try again in a moment.");
+    if (isNaN(H.ground)) return say("The receiver is outside the GeoTIFF file.");
+
+    const k = +$("k").value, Reff = k * R_EARTH;
+    const antH = +$("anth").value || 0, hAnt = H.ground + antH;
+
+    // terrain
+    const tA = [], tD = [];
+    let empty = 0;
+    for (const row of H.h) {
+      let mx = -90, md = 0;
+      for (let j = 0; j < row.length; j++) {
+        const v = row[j], d = H.ds[j];
+        if (isNaN(v)) continue;
+        const e = deg(Math.atan((v - hAnt) / d - d / (2 * Reff)));
+        if (e > mx) { mx = e; md = d; }
+      }
+      if (mx === -90) empty++;
+      tA.push(mx); tD.push(md);
+    }
+
+    // buildings
+    let BA = null, bInfo = "none";
+    if ($("bldon").checked) {
+      for (let i = 0; bldBusy && i < 200; i++) await sleep(300);
+      const B = await fetchBuildings(lat, lon, +$("bldr").value);
+      if (B) {
+        const groundAt = (la, lo) => { const v = winGet(H.near, la, lo); return isNaN(v) ? H.ground : v; };
+        BA = buildingAngles(B, lat, lon, hAnt, groundAt);
+        bInfo = `OSM, radius ${$("bldr").value} m, ${BA.n} buildings (${BA.nDef} without height -> 8 m)`;
+      } else bInfo = "not loaded: " + (bldErr || "unknown error");
+    }
+
+    // for sondeshow.conf: terrain and buildings separately; buildings – the higher of the two 0.5° sectors around the azimuth
+    const el = tA.map(e => e.toFixed(2)), bl = [];
+    if (BA) for (let a = 0; a < 360; a++)
+      bl.push(Math.max(BA.ang[(2 * a + 719) % 720], BA.ang[2 * a]).toFixed(2));
+
+    const txt = [
+      "# Receiver horizon for sondeshow.conf — copy the lines below into it.",
+      `# Generated: ${new Date().toISOString()}; terrain up to ${rangeKm} km (${dem.name}); buildings: ${bInfo}`,
+      "# horizon_position = latitude,longitude,altitude of the antenna above sea level (m) (terrain " + H.ground.toFixed(1) + " m + antenna " + antH + " m)",
+      "# horizon_k        = k (effective Earth radius k·R) the angles were computed with",
+      "# elev_terrain     = elevation angle of the terrain for azimuth 0°…359° (0 = north, clockwise), with the Earth's curvature",
+      "# elev_build       = the same for the buildings from OSM (-90 = no building)",
+      "# -90 in elev_terrain = no terrain data (counted as open).",
+      `horizon_position = ${lat.toFixed(6)},${lon.toFixed(6)},${hAnt.toFixed(1)}`,
+      `horizon_k = ${k.toFixed(2)}`,
+      `elev_terrain = ${el.join(",")}`,
+      BA ? `elev_build = ${bl.join(",")}` : "# elev_build = (no buildings)",
+      "",
+    ].join("\n");
+
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([txt], { type: "text/plain;charset=utf-8" }));
+    a.download = `horizon_${lat.toFixed(4)}_${lon.toFixed(4)}.txt`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    say(`✔ Saved ${a.download}: 360 azimuths, terrain up to ${rangeKm} km` +
+        (BA ? `, ${BA.n} buildings` : $("bldon").checked ? ", WITHOUT buildings (" + bInfo + ")" : ", no buildings") +
+        (empty ? `. ⚠️ ${empty} directions without terrain data (outside the file).` : "."));
+  } catch (e) {
+    say("Horizon file: " + e.message);
+  } finally {
+    $("hzexport").disabled = false;
+  }
+}
+
+function drawHorizon(V) {
+  const cv = $("hzc"), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+
+  const m = { l: 44, r: 16, t: 12, b: 30 };
+  const lo = Math.min(...V.ang360);
+  let hi = Math.max(...V.ang360);
+  if (V.bAng) hi = Math.max(hi, Math.min(Math.max(...V.bAng), 45));   // buildings – up to 45° on the axis
+  const yMin = Math.min(-1, Math.floor(lo) - 0.5);
+  let yMax = Math.max(3, Math.ceil(hi + 1));
+  if (V.ang != null) yMax = Math.max(yMax, Math.min(Math.ceil(V.ang + 1), 30));
+  const X = a => m.l + a / 360 * (W - m.l - m.r);
+  const Y = e => H - m.b - (e - yMin) / (yMax - yMin) * (H - m.t - m.b);
+
+  g.fillStyle = "#eef4fb"; g.fillRect(m.l, m.t, W - m.l - m.r, H - m.t - m.b);   // sky
+
+  g.font = "12px system-ui"; g.strokeStyle = "#d5dde6"; g.fillStyle = "#6b7280"; g.lineWidth = 1;
+  g.textAlign = "right"; g.textBaseline = "middle";
+  niceTicks(yMin, yMax, 5).forEach(e => {
+    g.beginPath(); g.moveTo(m.l, Y(e)); g.lineTo(W - m.r, Y(e)); g.stroke();
+    g.fillText(e + "°", m.l - 6, Y(e));
+  });
+  g.textAlign = "center"; g.textBaseline = "top";
+  [[0, "N"], [45, "NE"], [90, "E"], [135, "SE"], [180, "S"], [225, "SW"], [270, "W"], [315, "NW"], [360, "N"]]
+    .forEach(([a, t]) => {
+      g.beginPath(); g.moveTo(X(a), m.t); g.lineTo(X(a), H - m.b); g.stroke();
+      g.fillText(t, X(a), H - m.b + 6);
+    });
+
+  // terrain silhouette
+  g.beginPath(); g.moveTo(X(0), H - m.b);
+  const nA = V.ang360.length;
+  for (let i = 0; i <= nA; i++) g.lineTo(X(i * V.st), Y(Math.max(V.ang360[i % nA], yMin)));
+  g.lineTo(X(360), H - m.b); g.closePath();
+  g.fillStyle = "rgba(160,82,45,.8)"; g.fill();
+
+  // buildings (grey, semi-transparent) – in front of the terrain; the terrain behind them shows through
+  if (V.bAng) {
+    g.beginPath(); g.moveTo(X(0), H - m.b);
+    for (let i = 0; i <= 720; i++) g.lineTo(X(i * 0.5), Y(Math.min(Math.max(V.bAng[i % 720], yMin), yMax)));
+    g.lineTo(X(360), H - m.b); g.closePath();
+    g.fillStyle = "rgba(75,85,99,.45)"; g.fill();
+  }
+
+  // 0° (geometric horizon)
+  g.setLineDash([4, 4]); g.strokeStyle = "#6b7280";
+  g.beginPath(); g.moveTo(m.l, Y(0)); g.lineTo(W - m.r, Y(0)); g.stroke(); g.setLineDash([]);
+
+  // the sonde
+  if (V.az != null) {
+    const hidden = V.ang < Math.max(V.ang360[Math.round(V.az / V.st) % V.ang360.length],
+                                    V.bAng ? V.bAng[Math.floor(V.az * 2) % 720] : -90);
+    const yy = Y(Math.min(Math.max(V.ang, yMin), yMax)), right = V.az > 300;
+    g.fillStyle = hidden ? "#7f1d1d" : "#dc2626";
+    g.beginPath(); g.arc(X(V.az), yy, 6, 0, 7); g.fill();
+    g.strokeStyle = "#fff"; g.lineWidth = 2; g.stroke();
+    g.font = "bold 12px system-ui"; g.textAlign = right ? "right" : "left"; g.textBaseline = "bottom";
+    g.fillStyle = "#1d2330";
+    g.fillText(`${V.name || "Sonde"} ${V.ang.toFixed(1)}°${V.ang > yMax ? " ↑" : ""}${hidden ? " (hidden)" : ""}`,
+               X(V.az) + (right ? -9 : 9), yy - 6);
+  }
+}
+
+// ---------- events ----------
+$("go").onclick = () => refresh(true);
+$("hzexport").onclick = exportHorizon;
+$("altcorr").addEventListener("change", update);
+["txlat", "txlon", "txh", "txref"].forEach(id => $(id).addEventListener("change", update));
+showMode();
+["modeS", "modeT"].forEach(id => $(id).addEventListener("change", () => {
+  showMode(); fitted = false; saveCfg();
+  if (!isTx() && !sonde && $("serial").value.trim()) refresh(true); else update();
+}));
+$("serial").addEventListener("keydown", e => { if (e.key === "Enter") refresh(); });
+["rxlat", "rxlon", "anth", "freq"].forEach(id => $(id).addEventListener("change", update));
+$("k").addEventListener("input", () => { $("kval").textContent = (+$("k").value).toFixed(2); update(); });
+$("auto").addEventListener("change", () => {
+  clearInterval(timer);
+  if ($("auto").checked) { refresh(true); timer = setInterval(() => refresh(false), 15000); }
+});
+$("real").addEventListener("change", update);
+
+// terrain: Open-Meteo or GeoTIFF
+function showLocalBox() { $("localbox").style.display = $("uselocal").checked ? "flex" : "none"; }
+async function loadDemAndUpdate() {
+  $("deminfo").textContent = "Loading…";
+  try { await openDem(); await update(); }
+  catch (e) { dem = null; $("deminfo").textContent = "✖ " + e.message; }
+}
+$("uselocal").addEventListener("change", () => {
+  showLocalBox(); saveCfg(); profile = null;
+  if ($("uselocal").checked && !dem && ($("demfile").files[0] || $("demurl").value.trim())) loadDemAndUpdate();
+  else update();
+});
+$("demload").onclick = loadDemAndUpdate;
+$("demfile").addEventListener("change", () => { if ($("demfile").files[0]) { $("demurl").value = ""; loadDemAndUpdate(); } });
+showLocalBox();
+["hzon", "hzrange", "hzstep", "bldon", "bldr"].forEach(id => $(id).addEventListener("change", () => { saveCfg(); update(); }));
+window.addEventListener("resize", () => {
+  if (lastView) draw(lastView);
+  if (hzLast) drawHorizon(hzLast);
+});
+
+loadLeaflet().then(async ok => {
+  if (ok) {
+    try { initMap(); }
+    catch (e) {
+      try { if (map) map.remove(); } catch (_) {}   // remove the half-made map so that a click does not break it
+      map = null;
+      $("map").innerHTML = `<div class="msg bad">Map error: ${e.message}</div>`;
+      console.error(e);
+    }
+  } else {
+    $("map").innerHTML = '<div class="msg warn">The map cannot be loaded (no access to Leaflet). ' +
+      'The profile and the calculations work without it.<br><small>' + leafletFailures.join("<br>") + '</small></div>';
+  }
+
+  // a remembered GeoTIFF URL -> load it automatically (a file from the computer must be chosen again)
+  if ($("uselocal").checked && $("demurl").value.trim()) {
+    $("deminfo").textContent = "Loading…";
+    try { await openDem(); } catch (e) { $("deminfo").textContent = "✖ " + e.message; }
+  }
+  showMode();
+  if (isTx()) update();
+  else if ($("serial").value.trim()) refresh();
+  else msg("status", "info", "Enter the sonde's serial number and press “Refresh” – or choose “Transmitter set by hand”.");
+});
+</script>
+</body>
+</html>

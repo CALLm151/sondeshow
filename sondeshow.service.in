@@ -1,0 +1,17 @@
+# template: make install replaces @DIR@ and @USER@ and puts it in /etc/systemd/system/sondeshow.service
+[Unit]
+Description=sondeshow (RTL-SDR web receiver and radiosondes)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+WorkingDirectory=@DIR@
+ExecStart=@DIR@/sondeshow
+Restart=on-failure
+RestartSec=5
+# for a port below 1024 (e.g. -p 80) without root
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+aa/
+
+sondeshow
+sdrweb
+rs1729/*.o
+rs1729/*mod
+rs1729/dft_detect
+sondeshow.conf
+sdrweb.conf
+*.7z
+*.log
+__pycache__/

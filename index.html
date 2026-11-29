@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="en">
+<!-- SPDX-License-Identifier: GPL-3.0-or-later; Copyright (C) 2026 Momchil Uzunov -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RTL-SDR</title>
+<style>
+:root {
+  --bg: #0e1a26;
+  --panel: #15273a;
+  --edge: #234059;
+  --text: #dbe6ee;
+  --dim: #8299ad;
+  --vfd: #6ff5cf;
+  --thr: #ffd36e;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column;
+  background: var(--bg); color: var(--text);
+  font: 14px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+header { background: var(--panel); border-bottom: 1px solid var(--edge); padding: 8px 14px; }
+.row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 18px; }
+.row + .row { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--edge); }
+#freq {
+  width: 8.6ch; padding: 0; border: 0; background: none; color: var(--vfd);
+  font: 600 34px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 12px rgba(111, 245, 207, .35);
+}
+#freq:focus { outline: 1px solid var(--vfd); outline-offset: 3px; }
+.unit { color: var(--dim); margin: 0 6px 3px -12px; }
+label { display: flex; flex-direction: column; gap: 3px; color: var(--dim); font-size: 12px; }
+label.chk { flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-size: 14px; padding-bottom: 4px; }
+input, select, button {
+  font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid var(--edge); border-radius: 4px; padding: 4px 7px;
+}
+input[type=number] { width: 12ch; }   /* room for the spinner arrows too */
+input[type=range] { padding: 0; width: 110px; accent-color: var(--vfd); }
+input[type=checkbox] { accent-color: var(--vfd); margin: 0; }
+button { cursor: pointer; }
+button:hover, select:hover { border-color: var(--dim); }
+:focus-visible { outline: 2px solid var(--vfd); outline-offset: 1px; }
+#audio.on { background: var(--vfd); color: var(--bg); border-color: var(--vfd); }
+.lamp { width: 8px; height: 8px; border-radius: 50%; background: var(--edge); }
+.lamp.on { background: var(--vfd); box-shadow: 0 0 6px var(--vfd); }
+:disabled, label:has(:disabled) { opacity: .45; }
+
+/* S-meter; the slider on top of it is the squelch threshold */
+.meter { position: relative; width: 220px; height: 24px; background: var(--bg);
+  border: 1px solid var(--edge); border-radius: 4px; overflow: hidden; }
+#lvl { position: absolute; left: 0; top: 0; bottom: 0; width: 0;
+  background: linear-gradient(90deg, #1f5a73, var(--vfd)); transition: width .1s linear; }
+#lvl.closed { background: #3a4b5b; }
+.meter input[type=range] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+  -webkit-appearance: none; appearance: none; background: transparent; cursor: ew-resize; }
+.meter input::-webkit-slider-thumb { -webkit-appearance: none; width: 4px; height: 24px; background: var(--thr); border: 0; }
+.meter input::-moz-range-thumb { width: 4px; height: 24px; background: var(--thr); border: 0; border-radius: 0; }
+.meter input::-moz-range-track { background: transparent; }
+#sqtxt { font-variant-numeric: tabular-nums; }
+
+#status { margin-left: auto; color: var(--dim); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+#status.bad { color: #ff9b7a; }
+#view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; cursor: crosshair; }
+canvas { display: block; width: 100%; }
+#scale { height: 22px; background: var(--panel); }
+#spec { height: 110px; border-bottom: 1px solid var(--edge); }
+#wf { flex: 1 1 0; min-height: 0; }
+#sky { height: 130px; flex: none; background: var(--panel); border-top: 1px solid var(--edge); cursor: default; }
+#sky[hidden] { display: none; }
+#band {
+  position: absolute; top: 0; bottom: 0; pointer-events: none;
+  background: rgba(111, 245, 207, .13);
+  border-left: 1px solid rgba(111, 245, 207, .7); border-right: 1px solid rgba(111, 245, 207, .7);
+}
+#hint { position: absolute; left: 10px; bottom: 8px; color: var(--dim); font-size: 12px; pointer-events: none;
+  text-shadow: 0 1px 2px #000; }
+
+/* sondes */
+#sondebox { display: flex; align-items: center; gap: 8px; padding-bottom: 2px; }
+#sondebox[hidden] { display: none; }
+#sondebox label.chk { padding-bottom: 0; }
+#detst { color: var(--dim); font-size: 12px; }
+#detst.found { color: var(--vfd); }
+#scanst { color: var(--dim); font-size: 12px; }
+#scanst.found { color: var(--vfd); }
+#aprsst { color: var(--dim); font-size: 12px; }
+#aprsst.err { color: #e66; }
+#rotbox { display: flex; align-items: center; gap: 8px; padding-bottom: 2px; }
+#rotbox[hidden] { display: none; }
+#rotbox label.chk { padding-bottom: 0; }
+#rotst { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+#rotst.err { color: #e66; }
+#rotaz { width: 8ch; }
+#afc { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; min-width: 9ch; }
+#sondes { position: absolute; bottom: 10px; right: 10px; max-width: calc(100% - 20px); max-height: calc(100% - 180px);
+  overflow: auto; cursor: default; background: rgba(21, 39, 58, .94); border: 1px solid var(--edge);
+  border-radius: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+#sondes table { border-collapse: collapse; }
+#sondes th { position: sticky; top: 0; background: var(--panel); color: var(--dim); font-weight: 500; text-align: right; }
+#sondes th, #sondes td { padding: 4px 8px; white-space: nowrap; text-align: right; }
+#sondes th:first-child, #sondes td:first-child { text-align: left; }
+#sondes tr + tr td { border-top: 1px solid var(--edge); }
+#sondes .id { color: var(--vfd); font-weight: 600; }
+#sondes .sub { color: var(--dim); }
+#sondes a { color: var(--text); }
+#sondes .old td { opacity: .5; }
+#sondes .empty { color: var(--dim); padding: 8px 10px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <input id="freq" aria-label="Frequency in MHz" inputmode="decimal" autocomplete="off"><span class="unit">MHz</span>
+    <label>Mode
+      <select id="mode">
+        <option value="wfm">FM broadcast</option>
+        <option value="nfm">FM narrow</option>
+        <option value="am">AM</option>
+        <option value="usb">USB</option>
+        <option value="lsb">LSB</option>
+      </select>
+    </label>
+    <label>Bandwidth, kHz <input id="bw" type="number"></label>
+    <label class="chk"><input id="stereo" type="checkbox"> Stereo <span id="stlamp" class="lamp" title="Pilot tone present"></span></label>
+    <label>Squelch: <span id="sqtxt">off</span>
+      <span class="meter"><span id="lvl"></span><input id="sq" type="range" min="-110" max="-10" step="1" value="-110" aria-label="Squelch threshold"></span>
+    </label>
+    <span id="sondebox" hidden>
+      <label class="chk" title="Decoding of weather radiosondes (RS41, M10/M20, DFM etc.); turns FM narrow on">
+        <input id="sonde" type="checkbox"> Sondes</label>
+      <select id="dectype" aria-label="Sonde type" title="Which decoders run. All at once need a lot of CPU — on a slow computer choose one type."></select>
+      <span id="detst"></span>
+      <span id="afc"></span>
+      <label class="chk" id="scanlbl" title="Cycles through the sondes heard nearby by SondeHub in the last minutes; changing the frequency manually stops it">
+        <input id="scan" type="checkbox"> Scan</label>
+      <span id="scanst"></span>
+      <span id="aprsst" title="Upload to radiosondy.info (APRS-IS)"></span>
+    </span>
+    <span id="rotbox" hidden>
+      <span id="rotst"></span>
+      <input id="rotaz" type="number" min="0" max="359" step="1" placeholder="az°" aria-label="Rotator azimuth, degrees">
+      <button id="rotgo" type="button" title="Turn the antenna to this azimuth (turns “Track” off)">Turn</button>
+      <label class="chk" title="The antenna tracks the sonde being received and is pointed while scanning">
+        <input id="rotauto" type="checkbox"> Track</label>
+    </span>
+  </div>
+  <div class="row">
+    <label>Centre, MHz <input id="center" type="number" step="0.1"></label>
+    <label id="bmlbl" hidden>Bookmarks <select id="bm"><option value="">—</option></select></label>
+    <label>Gain <select id="gain"><option value="auto">auto</option></select></label>
+    <label>Audio, kHz
+      <select id="arate"><option value="8000">8</option><option value="16000">16</option><option value="32000">32</option></select>
+    </label>
+    <label>Volume <input id="vol" type="range" min="0" max="1" step="0.01" value="0.7"></label>
+    <button id="audio">Start audio</button>
+    <label>Waterfall, dB
+      <span><input id="lo" type="range" min="-130" max="0" value="-80"> <input id="hi" type="range" min="-130" max="0" value="-30"></span>
+    </label>
+    <button id="auto">Auto levels</button>
+    <div id="status">connecting…</div>
+  </div>
+</header>
+<div id="view">
+  <canvas id="scale"></canvas>
+  <canvas id="spec"></canvas>
+  <canvas id="wf"></canvas>
+  <div id="band"></div>
+  <div id="hint">Click — tune, wheel — step (Shift ×10), Ctrl+wheel — bandwidth</div>
+  <div id="sondes" hidden></div>
+</div>
+<canvas id="sky" hidden></canvas>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const STEP = { wfm: 50e3, nfm: 1e3, am: 1e3, usb: 100, lsb: 100 };
+const SQ_OFF = -110, WFH = 600;
+let info = null, last = null, autoLines = 5, bytes = 0, level = -127.5;
+
+/* ---------- control ---------- */
+function ctl(p) { fetch("/ctl?" + new URLSearchParams(p), { cache: "no-store" }).catch(() => {}); }
+
+function bandEdges() {               // relative to the tuned frequency, Hz
+  const bw = info.bw;
+  if (info.mode === "usb") return [100, 100 + bw];
+  if (info.mode === "lsb") return [-100 - bw, -100];
+  return [-bw / 2, bw / 2];
+}
+
+function tune(f) {
+  if (!info) return;
+  const st = STEP[info.mode];
+  f = Math.round(f / st) * st;
+  const p = { t: f };
+  if (Math.abs(f - info.center) > info.rate * 0.45) {   // out of range -> move the centre
+    p.c = Math.round(f - info.rate / 4);
+    info.center = p.c;
+  }
+  info.tune = f;
+  ctl(p);
+  updateUI();
+}
+
+function setBw(hz) {
+  hz = Math.round(Math.min(info.bwmax, Math.max(info.bwmin, hz)));
+  info.bw = hz;
+  ctl({ b: hz });
+  updateUI();
+}
+
+$("freq").addEventListener("keydown", e => {
+  if (e.key === "Enter") { const v = parseFloat($("freq").value.replace(",", ".")); if (v > 0) tune(v * 1e6); $("freq").blur(); }
+});
+$("center").addEventListener("change", () => { const v = parseFloat($("center").value); if (v > 0) ctl({ c: Math.round(v * 1e6) }); });
+$("mode").addEventListener("change", () => ctl({ m: $("mode").value }));
+$("gain").addEventListener("change", () => ctl({ g: $("gain").value }));
+$("bw").addEventListener("change", () => { const v = parseFloat($("bw").value); if (v > 0 && info) setBw(v * 1000); });
+$("arate").addEventListener("change", () => ctl({ a: $("arate").value }));
+$("stereo").addEventListener("change", () => ctl({ s: $("stereo").checked ? 1 : 0 }));
+$("sq").addEventListener("input", () => showSquelch(+$("sq").value));
+$("sq").addEventListener("change", () => { const v = +$("sq").value; ctl({ q: v <= SQ_OFF ? -130 : v }); });
+$("sonde").addEventListener("change", () => ctl({ d: $("sonde").checked ? 1 : 0 }));
+$("scan").addEventListener("change", () => ctl({ scan: $("scan").checked ? 1 : 0 }));
+$("rotauto").addEventListener("change", () => ctl({ rauto: $("rotauto").checked ? 1 : 0 }));
+function rotGo() { const a = parseFloat($("rotaz").value); if (isFinite(a)) ctl({ raz: ((a % 360) + 360) % 360 }); }
+$("rotgo").addEventListener("click", rotGo);
+$("rotaz").addEventListener("keydown", e => { if (e.key === "Enter") rotGo(); });
+$("dectype").addEventListener("change", () => { if ($("dectype").value !== "custom") ctl({ T: $("dectype").value }); });
+
+/* ---------- bookmarks (bookmark = ... in sondeshow.conf) ---------- */
+let bookmarks = [];                  // [[Hz, mode or "", text], ...]
+async function loadBookmarks() {
+  try { bookmarks = await (await fetch("/bookmarks", { cache: "no-store" })).json(); } catch (e) { return; }
+  bookmarks.sort((a, b) => a[0] - b[0]);
+  const sel = $("bm");
+  bookmarks.forEach((b, i) => sel.add(new Option(fmtMHz(b[0], 3) + "  " + b[2], i)));
+  $("bmlbl").hidden = !bookmarks.length;
+  drawSpec();
+}
+function bmGo(b) {
+  if (!info) return;
+  const p = { t: b[0] };
+  if (b[1] && b[1] !== info.mode) p.m = b[1];
+  if (Math.abs(b[0] - info.center) > info.rate * 0.45) { p.c = Math.round(b[0] - info.rate / 4); info.center = p.c; }
+  info.tune = b[0];
+  ctl(p);
+  updateUI();
+}
+$("bm").addEventListener("change", () => { const b = bookmarks[$("bm").value]; $("bm").value = ""; if (b) bmGo(b); });
+// the bookmark under the mouse in the spectrum (within 6 px of its tick)
+function bmAt(e) {
+  if (!info || e.target !== $("spec") || !bookmarks.length) return null;
+  const r = $("view").getBoundingClientRect(), lo = info.center - info.rate / 2;
+  let best = null, bd = 6;
+  for (const b of bookmarks) {
+    const d = Math.abs((b[0] - lo) / info.rate * r.width - (e.clientX - r.left));
+    if (d < bd) { bd = d; best = b; }
+  }
+  return best;
+}
+$("spec").addEventListener("mousemove", e => { const b = bmAt(e); $("spec").title = b ? fmtMHz(b[0], 4) + " MHz " + (b[1] ? b[1].toUpperCase() + " " : "") + "— " + b[2] : ""; });
+
+for (const ev of ["click", "wheel"]) $("sondes").addEventListener(ev, e => e.stopPropagation());
+
+function xToFreq(e) {
+  const r = $("view").getBoundingClientRect();
+  return info.center + ((e.clientX - r.left) / r.width - 0.5) * info.rate;
+}
+$("view").addEventListener("click", e => {
+  if (!info) return;
+  const bk = bmAt(e);
+  if (bk) { bmGo(bk); return; }
+  const b = bandEdges(), mid = info.mode.endsWith("sb") ? (b[0] + b[1]) / 2 : 0;  // for SSB the click is in the middle of the band
+  tune(xToFreq(e) - mid);
+});
+$("view").addEventListener("wheel", e => {
+  if (!info) return;
+  e.preventDefault();
+  const dir = Math.sign(-e.deltaY);
+  if (e.ctrlKey) setBw(info.bw * (dir > 0 ? 1.1 : 1 / 1.1));
+  else tune(info.tune + dir * STEP[info.mode] * (e.shiftKey ? 10 : 1));
+}, { passive: false });
+
+/* ---------- drawing ---------- */
+function fmtMHz(f, d) { return (f / 1e6).toFixed(d); }
+
+function showSquelch(v) {
+  $("sqtxt").textContent = (v <= SQ_OFF ? "off" : v + " dB") + ", signal " + Math.round(level) + " dB";
+}
+
+function updateUI() {
+  if (!info) return;
+  const focus = document.activeElement;
+  if (focus !== $("freq")) $("freq").value = fmtMHz(info.tune, 4);
+  if (focus !== $("center")) $("center").value = fmtMHz(info.center, 3);
+  $("mode").value = info.mode;
+  $("arate").value = info.arate;
+  const bw = $("bw"), wide = info.mode === "wfm";
+  bw.step = wide ? 10 : 0.1; bw.min = info.bwmin / 1000; bw.max = info.bwmax / 1000;
+  if (focus !== bw) bw.value = +(info.bw / 1000).toFixed(1);
+  $("stereo").checked = !!info.stereo;
+  $("stereo").disabled = !wide;
+  $("sondebox").hidden = !info.decs;
+  $("sonde").checked = !!info.sonde;
+  showDecTypes();
+  showScan();
+  showRot();
+  const ap = $("aprsst");
+  ap.textContent = !info.aprs ? "" : info.aprsok ? "APRS: uploaded " + info.aprsn : "APRS: no connection";
+  ap.classList.toggle("err", !!info.aprs && !info.aprsok);
+  if (!info.sonde) $("afc").textContent = "";
+  drawSondes();
+  drawSky();
+  if (focus !== $("sq")) $("sq").value = Math.max(SQ_OFF, info.sq);
+  showSquelch(+$("sq").value);
+  const g = $("gain");
+  if (g.options.length === 1) for (const v of info.gains) g.add(new Option(v.toFixed(1) + " dB", v));
+  g.value = info.gain < 0 ? "auto" : info.gain;
+  const lo = info.center - info.rate / 2, b = bandEdges(), band = $("band");
+  band.style.left = ((info.tune + b[0] - lo) / info.rate * 100) + "%";
+  band.style.width = Math.max((b[1] - b[0]) / info.rate * 100, 0.15) + "%";
+  drawScale();
+}
+
+function fitCanvas(c) {
+  const w = Math.round(c.clientWidth * devicePixelRatio), h = Math.round(c.clientHeight * devicePixelRatio);
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  return c.getContext("2d");
+}
+
+function drawScale() {
+  const c = $("scale"), x = fitCanvas(c), W = c.width, H = c.height, dpr = devicePixelRatio;
+  x.clearRect(0, 0, W, H);
+  if (!info) return;
+  let step = 1;
+  while (step * 10 < info.rate) step *= 10;
+  if (info.rate / step < 4) step /= 2;
+  if (info.rate / step < 4) step /= 2.5;
+  const lo = info.center - info.rate / 2, dec = step >= 1e6 ? 0 : step >= 1e5 ? 1 : step >= 1e4 ? 2 : 3;
+  x.fillStyle = "#8299ad";
+  x.font = (11 * dpr) + "px system-ui, sans-serif"; x.textAlign = "center"; x.textBaseline = "top";
+  for (let f = Math.ceil(lo / step) * step; f <= lo + info.rate; f += step) {
+    const px = (f - lo) / info.rate * W;
+    x.fillRect(px, H - 5 * dpr, dpr, 5 * dpr);
+    x.fillText(fmtMHz(f, dec), px, 3 * dpr);
+  }
+}
+
+function drawSpec() {
+  const c = $("spec"), x = fitCanvas(c), W = c.width, H = c.height;
+  x.clearRect(0, 0, W, H);
+  if (!last) return;
+  const lo = +$("lo").value, hi = Math.max(+$("hi").value, lo + 1), n = last.length;
+  x.strokeStyle = "rgba(130,153,173,.18)"; x.lineWidth = 1;
+  for (let db = Math.ceil(lo / 10) * 10; db <= hi; db += 10) {
+    const y = (hi - db) / (hi - lo) * H;
+    x.beginPath(); x.moveTo(0, y); x.lineTo(W, y); x.stroke();
+  }
+  x.beginPath(); x.moveTo(0, H);
+  for (let i = 0; i < n; i++) x.lineTo(i / (n - 1) * W, (hi - (last[i] / 2 - 127.5)) / (hi - lo) * H);
+  x.lineTo(W, H); x.closePath();
+  x.fillStyle = "rgba(111,245,207,.12)"; x.fill();
+  x.strokeStyle = "#6ff5cf"; x.lineWidth = devicePixelRatio; x.stroke();
+  drawBookmarks(x, W, H);
+}
+
+function drawBookmarks(x, W, H) {
+  if (!info || !bookmarks.length) return;
+  const dpr = devicePixelRatio, lo = info.center - info.rate / 2;
+  x.font = (11 * dpr) + "px system-ui, sans-serif"; x.textBaseline = "top"; x.textAlign = "left";
+  const ends = [-1e9, -1e9, -1e9];      // how far the text of each of the 3 rows reaches
+  for (const b of bookmarks) {
+    const px = Math.round((b[0] - lo) / info.rate * W);
+    if (px < 0 || px > W) continue;
+    x.fillStyle = "rgba(255,210,90,.55)";
+    x.fillRect(px, 0, dpr, H);
+    const t = b[2] || fmtMHz(b[0], 3), tw = x.measureText(t).width;
+    const tx = Math.max(0, Math.min(px + 3 * dpr, W - tw - 2 * dpr));
+    let row = ends.findIndex(e => tx > e);
+    if (row < 0) row = ends.indexOf(Math.min(...ends));   // no room — on top of the oldest
+    const ty = (2 + row * 14) * dpr;
+    x.fillStyle = "rgba(11,22,34,.75)";
+    x.fillRect(tx - dpr, ty - dpr, tw + 2 * dpr, 13 * dpr);
+    x.fillStyle = "#ffd25a";
+    x.fillText(t, tx, ty);
+    ends[row] = tx + tw + 4 * dpr;
+  }
+}
+
+const PAL = [[0,0,0],[0,0,140],[0,160,220],[240,220,0],[230,40,0],[255,255,255]];
+const lut = new Uint32Array(256);
+function makeLut() {
+  const lo = +$("lo").value, hi = Math.max(+$("hi").value, lo + 1);
+  for (let b = 0; b < 256; b++) {
+    const t = Math.min(1, Math.max(0, (b / 2 - 127.5 - lo) / (hi - lo))) * (PAL.length - 1);
+    const i = Math.min(Math.floor(t), PAL.length - 2), f = t - i, A = PAL[i], B = PAL[i + 1];
+    const c = A.map((v, k) => Math.round(v + (B[k] - v) * f));
+    lut[b] = (255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0];
+  }
+}
+$("lo").oninput = $("hi").oninput = () => { makeLut(); drawSpec(); };
+
+function autoLevels() {
+  if (!last) return;
+  const s = Array.from(last, b => b / 2 - 127.5).sort((a, b) => a - b);
+  const lo = Math.round(s[Math.floor(s.length * 0.1)] - 6);
+  const hi = Math.max(lo + 35, Math.round(s[Math.floor(s.length * 0.995)] + 5));
+  $("lo").value = lo; $("hi").value = Math.min(hi, 0);
+  makeLut(); drawSpec();
+}
+$("auto").onclick = autoLevels;
+
+const wf = $("wf"), wctx = wf.getContext("2d");
+let wimg = null, w32 = null;
+function drawLine(d) {
+  if (wf.width !== d.length) {
+    wf.width = d.length; wf.height = WFH;
+    wctx.fillStyle = "#000"; wctx.fillRect(0, 0, d.length, WFH);
+    wimg = wctx.createImageData(d.length, 1); w32 = new Uint32Array(wimg.data.buffer);
+  }
+  wctx.drawImage(wf, 0, 0, d.length, WFH - 1, 0, 1, d.length, WFH - 1);
+  for (let i = 0; i < d.length; i++) w32[i] = lut[d[i]];
+  wctx.putImageData(wimg, 0, 0);
+  last = d;
+  if (autoLines > 0 && --autoLines === 0) autoLevels();
+  drawSpec();
+}
+addEventListener("resize", () => { drawScale(); drawSpec(); drawSky(); });
+
+function showLevel(d) {
+  level = d[0] / 2 - 127.5;
+  $("lvl").style.width = Math.min(100, Math.max(0, (level - SQ_OFF) / (-10 - SQ_OFF) * 100)) + "%";
+  $("lvl").classList.toggle("closed", !(d[1] & 2));
+  $("stlamp").classList.toggle("on", !!(d[1] & 1));
+  showSquelch(+$("sq").value);
+  // AFC exists only for RS41 (bit 0); in auto mode — only when RS41 has been detected
+  if (d.length >= 4 && info && info.sonde && (info.decmask & 1) && (!info.auto || info.det === "rs41")) {
+    const afc = (d[2] | (d[3] << 8)) << 16 >> 16;
+    $("afc").textContent = "AFC " + (afc >= 0 ? "+" : "−") + (Math.abs(afc) / 1000).toFixed(1) + " kHz";
+  } else $("afc").textContent = "";
+}
+
+/* ---------- sondes ---------- */
+const sondes = new Map();            // id -> the last JSON from the decoder
+const DEC_LABEL = { rs41: "RS41", m10: "M10/M20", dfm: "DFM", imet54: "iMet-54", lms6: "LMS6",
+                    meisei: "Meisei", mrz: "MRZ", mts01: "MTS01", cf06: "CF-06" };
+
+// the drop-down list: all, one type, or "selected" if the server was started with -T for several
+// "auto" (detector, then only the detected type), "all at once", one type,
+// or "auto: …" for a list of several types given with -T
+function showDecTypes() {
+  const sel = $("dectype"), types = info.dectypes || [], all = (1 << types.length) - 1;
+  const m = info.decmask, single = m && !(m & (m - 1)) ? types[31 - Math.clz32(m)] : null;
+  const val = single ? single : m === all ? (info.auto ? "auto" : "all") : "custom";
+  const want = ["auto", "all", ...types.filter((t, i) => info.decs & (1 << i))];
+  if (val === "custom") want.push("custom");
+  if (sel.options.length !== want.length || [...sel.options].some((o, i) => o.value !== want[i])) {
+    sel.replaceChildren(...want.map(v => new Option(
+      v === "auto" ? "auto" :
+      v === "all" ? "all at once" :
+      v === "custom" ? "auto: " + types.filter((t, i) => m & (1 << i)).map(t => DEC_LABEL[t] || t).join(", ") :
+      DEC_LABEL[v] || v, v)));
+  }
+  sel.value = val;
+  // auto mode state
+  const st = $("detst");
+  st.textContent = !info.sonde || !info.auto ? "" :
+    info.det ? "→ " + (DEC_LABEL[info.det] || info.det) : "searching for type…";
+  st.classList.toggle("found", !!info.det);
+}
+// scanning: state and (in the tooltip) the list from SondeHub
+function showScan() {
+  const ok = !!info.scanok, on = !!info.scan, st = $("scanst");
+  $("scan").checked = on;
+  $("scan").disabled = !ok;
+  $("scanlbl").title = ok ? "Cycles through the sondes heard nearby by SondeHub in the last minutes; changing the frequency manually stops it"
+                          : "Scanning needs the station position (position in sondeshow.conf)";
+  st.textContent = on ? info.scanst : "";
+  st.classList.toggle("found", on && / receiving( until landing)?$/.test(info.scanst || ""));
+  st.title = (info.scanlist || []).map(([f, t, s, km]) => (f / 1e6).toFixed(3) + " MHz  " + t + " " + s + "  " + km + " km").join("\n");
+}
+// rotator: current azimuth → target; manual azimuth; "Track"
+function showRot() {
+  $("rotbox").hidden = !info.rot;
+  if (!info.rot) return;
+  const st = $("rotst"), deg = v => v == null ? "?" : Math.round(v) + "°";
+  let t = "Rotator " + deg(info.rotaz);
+  if (info.rottgt != null && (info.rotaz == null || Math.abs(((info.rottgt - info.rotaz + 540) % 360) - 180) >= 1))
+    t += " → " + deg(info.rottgt);
+  st.textContent = info.rotok ? t : "Rotator: no connection";
+  st.classList.toggle("err", !info.rotok);
+  $("rotauto").checked = !!info.rotauto;
+}
+function sondePacket(d) {
+  let j;
+  try { j = JSON.parse(dec.decode(d)); } catch (e) { return; }
+  sondes.set(j.id || j.type, j);
+  drawSondes();
+  drawSky();
+}
+
+function cell(tr, text, cls) {
+  const td = tr.insertCell();
+  if (text instanceof Node) td.append(text); else td.textContent = text;
+  if (cls) td.className = cls;
+  return td;
+}
+const num = (v, d, u) => typeof v === "number" ? v.toFixed(d) + (u || "") : "–";
+
+function age(s) {
+  if (s < 60) return s + " s";
+  if (s < 3600) return Math.floor(s / 60) + " min";
+  return Math.floor(s / 3600) + " h";
+}
+
+/* ---------- the horizon: the sondes from SondeHub (when scanning) and the decoded ones (with "Sondes") ---------- */
+let horizon = null, skyDots = [];
+async function loadHorizon() {
+  try { horizon = await (await fetch("/horizon", { cache: "no-store" })).json(); } catch (e) { horizon = null; }
+  drawSky();
+}
+function drawSky() {
+  const cv = $("sky");
+  cv.hidden = !(info && info.sonde && (info.scan || (horizon && horizon.pos)));
+  if (cv.hidden) return;
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = W * dpr; cv.height = H * dpr; }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const hz = horizon || {}, T = hz.t, B = hz.b, now = Date.now() / 1000;
+  const dots = info.scan ? (info.scansky || []).map(d => d.slice()) : [];
+  // the decoded sondes (last 10 min): green; the current one (frame within 30 s) is ringed when not scanning
+  const heardNow = [...sondes.values()].filter(j => j.az != null && j.el != null && now - j.rx_time < 600)
+                                  .sort((a, b) => a.rx_time - b.rx_time);
+  heardNow.forEach((j, i) => {
+    const curr = !info.scan && i === heardNow.length - 1 && now - j.rx_time < 30;
+    dots.push([j.az, j.el, 1 | (curr ? 4 : 0), j.id || j.type, now - j.rx_time > 30]);
+  });
+  // vertical axis: from below the lowest to above the highest (buildings and sondes — capped)
+  let lo = -1, hi = 3;
+  if (T) { lo = Math.min(lo, ...T.filter(v => v > -90)); hi = Math.max(hi, ...T); }
+  if (B) hi = Math.max(hi, Math.min(Math.max(...B), 20));
+  for (const [, el] of dots) { lo = Math.min(lo, Math.max(el, -5)); hi = Math.max(hi, Math.min(el, 30)); }
+  lo = Math.floor(lo - 0.5); hi = Math.ceil(hi + 0.5);
+  const m = { l: 34, r: 8, t: 6, b: 18 };
+  const X = a => m.l + a / 360 * (W - m.l - m.r);
+  const Y = e => m.t + (hi - Math.min(Math.max(e, lo), hi)) / (hi - lo) * (H - m.t - m.b);
+  g.font = "11px system-ui"; g.lineWidth = 1;
+  // grid
+  const step = hi - lo > 24 ? 10 : hi - lo > 10 ? 5 : hi - lo > 5 ? 2 : 1;
+  g.strokeStyle = "rgba(130,153,173,.18)"; g.fillStyle = "#8299ad";
+  g.textAlign = "right"; g.textBaseline = "middle";
+  for (let e = Math.ceil(lo / step) * step; e <= hi; e += step) {
+    g.beginPath(); g.moveTo(m.l, Y(e)); g.lineTo(W - m.r, Y(e)); g.stroke();
+    g.fillText(e + "°", m.l - 4, Y(e));
+  }
+  g.textAlign = "center"; g.textBaseline = "top";
+  ["N", "NE", "E", "SE", "S", "SW", "W", "NW", "N"].forEach((t, i) => {
+    g.beginPath(); g.moveTo(X(i * 45), m.t); g.lineTo(X(i * 45), H - m.b); g.stroke();
+    g.fillText(t, X(i * 45), H - m.b + 3);
+  });
+  // terrain (brown), then the buildings (grey, semi-transparent) in front of it
+  const fill = (arr, color) => {
+    g.beginPath(); g.moveTo(X(0), H - m.b);
+    for (let i = 0; i <= 360; i++) {
+      const v = arr[i % 360], x0 = X(i - 0.5), x1 = X(i + 0.5);
+      if (i < 360) { g.lineTo(Math.max(x0, X(0)), Y(v)); g.lineTo(Math.min(x1, X(360)), Y(v)); }
+    }
+    g.lineTo(X(360), H - m.b); g.closePath();
+    g.fillStyle = color; g.fill();
+  };
+  if (T) fill(T.map(v => v > -90 ? v : lo), "rgba(160,82,45,.85)");
+  if (B) fill(B, "rgba(170,180,195,.45)");
+  // 0° and the limit with the margin
+  g.setLineDash([4, 4]); g.strokeStyle = "rgba(219,230,238,.45)";
+  g.beginPath(); g.moveTo(m.l, Y(0)); g.lineTo(W - m.r, Y(0)); g.stroke(); g.setLineDash([]);
+  // legend (under the dots)
+  g.font = "11px system-ui"; g.textAlign = "right"; g.textBaseline = "top";
+  const lt = (T ? "terrain" : "no terrain (ideal horizon)") + (B ? " + buildings" : "") +
+             (hz.near ? `, always within ${hz.near} km` : "") + (B && hz.far ? `, buildings beyond ${hz.far} km` : "") +
+             (hz.margin != null ? `, margin ${hz.margin}°` : "");
+  g.fillStyle = "rgba(21,39,58,.8)"; g.fillRect(W - m.r - g.measureText(lt).width - 8, m.t, g.measureText(lt).width + 8, 15);
+  g.fillStyle = "#8299ad"; g.fillText(lt, W - m.r - 4, m.t + 1);
+  // the sondes: red = not received yet, green = received; hollow = below the horizon (not scanned)
+  skyDots = [];
+  const cur = dots.filter(d => d[2] & 4);
+  for (const d of [...dots.filter(d => !(d[2] & 4)), ...cur]) {
+    const [az, el, f, ser, stale] = d, x = X(az), y = Y(el), col = f & 1 ? "#3ddc84" : "#ff5a4f";
+    g.globalAlpha = stale ? .45 : 1;
+    g.beginPath(); g.arc(x, y, f & 4 ? 5.5 : 4.5, 0, 7);
+    if (f & 2) { g.strokeStyle = col; g.lineWidth = 1.5; g.globalAlpha = .7; g.stroke(); g.globalAlpha = 1; }
+    else { g.fillStyle = col; g.fill(); }
+    if (f & 4) {
+      g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 8, 0, 7); g.stroke();
+      g.font = "bold 11px system-ui"; g.fillStyle = "#dbe6ee"; g.textBaseline = "bottom";
+      g.textAlign = x > W - 120 ? "right" : "left";
+      g.fillText(ser + " " + el.toFixed(1) + "°", x + (x > W - 120 ? -10 : 10), y - 4);
+    }
+    g.globalAlpha = 1;
+    skyDots.push([x, y, `${ser}: azimuth ${az.toFixed(0)}°, elevation ${el.toFixed(1)}°` +
+                 (f & 2 ? " — below the horizon, not scanned" : "") + (f & 1 ? " — received" : "")]);
+  }
+  g.lineWidth = 1;
+}
+$("sky").addEventListener("mousemove", e => {
+  const r = $("sky").getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  let best = null, bd = 100;
+  for (const [dx, dy, t] of skyDots) { const d = (dx - x) ** 2 + (dy - y) ** 2; if (d < bd) { bd = d; best = t; } }
+  $("sky").title = best || "Horizon: brown = terrain, grey = buildings. Red = not received yet, green = received; hollow = below the horizon";
+});
+
+function drawSondes() {
+  const box = $("sondes");
+  box.hidden = !(info && info.sonde);
+  if (box.hidden) return;
+  box.replaceChildren();
+  if (sondes.size === 0) {
+    const p = document.createElement("div");
+    p.className = "empty";
+    p.textContent = "Listening for sondes on " + fmtMHz(info.tune, 3) + " MHz… (400–406 MHz, one frame a second)";
+    box.append(p);
+    return;
+  }
+  const t = document.createElement("table"), h = t.createTHead().insertRow();
+  for (const s of ["Sonde", "Frame", "MHz", "Time UTC", "Position", "Altitude", "↑ m/s", "→ km/h", "T °C", "RH %", "Batt.", "Age"])
+    h.append(Object.assign(document.createElement("th"), { textContent: s }));
+  const b = t.createTBody(), now = Date.now() / 1000;
+  for (const j of [...sondes.values()].sort((a, b) => b.rx_time - a.rx_time)) {
+    const tr = b.insertRow(), ago = Math.max(0, Math.round(now - j.rx_time));
+    tr.classList.toggle("old", ago > 30);
+    const name = document.createElement("span");
+    name.append(Object.assign(document.createElement("span"), { className: "id", textContent: j.id || "?" }),
+                " ", Object.assign(document.createElement("span"), { className: "sub", textContent: j.subtype || j.type }));
+    cell(tr, name);
+    cell(tr, typeof j.frame === "number" ? j.frame : "–");
+    cell(tr, fmtMHz(j.rx_freq + (j.afc || 0), 3));
+    // plausible position: not 0, 0 (rs41mod without a fix) and not a pole (M10 without a fix gives 90, 0)
+    const plaus = typeof j.lat === "number" && typeof j.lon === "number" &&
+                  !(j.lat === 0 && j.lon === 0) && Math.abs(j.lat) < 90;
+    // fix: the GPS time is current (without a fix it is 1980 for RS41 or old for M10) and there is no "nofix"
+    // (our patch in rs41mod). The satellite count is not reliable: M10 gives 0 even with correct coordinates.
+    const gpsTime = Date.parse(j.datetime || "") / 1000;
+    const fix = !j.nofix && plaus && Math.abs(gpsTime - j.rx_time) < 86400;
+    // weak fix: the position is roughly right, but the altitude is impossible or there are no satellites
+    const weak = fix && (j.sats === 0 || !(j.alt > -500 && j.alt < 50000));
+    const sats = typeof j.sats === "number" ? j.sats + " sats" : "";
+    cell(tr, fix ? (j.datetime || "").slice(11, 19) || "–" : "–");
+    if (plaus) {
+      const a = document.createElement("a");
+      a.href = "https://www.openstreetmap.org/?mlat=" + j.lat.toFixed(5) + "&mlon=" + j.lon.toFixed(5) + "#map=12/" + j.lat.toFixed(5) + "/" + j.lon.toFixed(5);
+      a.target = "_blank"; a.rel = "noopener";
+      a.textContent = j.lat.toFixed(5) + ", " + j.lon.toFixed(5);
+      const td = cell(tr, a);
+      const note = !fix ? "no fix" : weak ? "weak fix" : "";
+      if (note) { if (!fix) a.className = "sub"; td.append(" ", Object.assign(document.createElement("span"),
+        { className: "sub", textContent: "(" + note + (sats ? ", " + sats : "") + ")" })); }
+    } else cell(tr, "no GPS" + (sats ? " (" + sats + ")" : ""), "sub");
+    cell(tr, fix && !weak ? num(j.alt, 0, " m") : fix ? num(j.alt, 0, " m?") : "–");
+    cell(tr, fix ? num(j.vel_v, 1) : "–");
+    cell(tr, fix && typeof j.vel_h === "number" ? (j.vel_h * 3.6).toFixed(0) : "–");
+    cell(tr, num(j.temp, 1));
+    cell(tr, num(j.humidity, 0));
+    cell(tr, num(j.batt, 1, " V"));
+    cell(tr, age(ago));
+  }
+  box.append(t);
+}
+
+/* ---------- audio ---------- */
+// ScriptProcessor instead of AudioWorklet: AudioWorklet works only over HTTPS/localhost.
+const ULAW = new Float32Array(256);
+for (let u = 0; u < 256; u++) {
+  const v = ~u & 255, exp = (v >> 4) & 7, t = (((v & 15) << 3) + 0x84) << exp;
+  ULAW[u] = ((v & 0x80) ? 0x84 - t : t - 0x84) / 32768;
+}
+const AM = 65535, ABL = new Float32Array(AM + 1), ABR = new Float32Array(AM + 1);
+let actx = null, gainNode = null, AFS = 16000, ar = 0, aw = 0, an = 0, apos = 0, aplay = false;
+
+function pushAudio(d, stereo) {
+  if (!actx || actx.state !== "running") return;
+  if (stereo) {
+    for (let i = 0; i + 1 < d.length; i += 2) { ABL[aw] = ULAW[d[i]]; ABR[aw] = ULAW[d[i + 1]]; aw = (aw + 1) & AM; }
+    an += d.length >> 1;
+  } else {
+    for (let i = 0; i < d.length; i++) { ABL[aw] = ABR[aw] = ULAW[d[i]]; aw = (aw + 1) & AM; }
+    an += d.length;
+  }
+  if (an > AFS * 0.6) { const k = an - Math.round(AFS * 0.25); ar = (ar + k) & AM; an -= k; }  // delay too large
+}
+
+function openAudio() {
+  if (actx) actx.close();
+  AFS = info ? info.arate : 16000;
+  ar = aw = an = 0; apos = 0; aplay = false;
+  let ctx;
+  try { ctx = new AudioContext({ sampleRate: AFS }); } catch (e) { ctx = new AudioContext(); }
+  actx = ctx;
+  const size = ctx.sampleRate <= 8000 ? 512 : ctx.sampleRate <= 16000 ? 1024 : 2048;   // ~64 ms
+  const sp = ctx.createScriptProcessor(size, 1, 2);
+  sp.onaudioprocess = e => {
+    const L = e.outputBuffer.getChannelData(0), R = e.outputBuffer.getChannelData(1), step = AFS / ctx.sampleRate;
+    if (!aplay && an >= AFS * 0.25) aplay = true;
+    for (let i = 0; i < L.length; i++) {
+      if (aplay && an > 1) {
+        const j = (ar + 1) & AM;
+        L[i] = ABL[ar] + (ABL[j] - ABL[ar]) * apos;
+        R[i] = ABR[ar] + (ABR[j] - ABR[ar]) * apos;
+        apos += step;
+        while (apos >= 1) { apos -= 1; ar = (ar + 1) & AM; an--; }
+      } else { L[i] = R[i] = 0; aplay = false; }
+    }
+  };
+  gainNode = ctx.createGain();
+  sp.connect(gainNode).connect(ctx.destination);
+  ctx.onstatechange = audioButton;
+  audioButton();
+  setVol();
+}
+function audioButton() {
+  const on = actx && actx.state === "running";
+  $("audio").classList.toggle("on", on);
+  $("audio").textContent = on ? "Stop audio" : "Start audio";
+}
+function setVol() { if (gainNode) gainNode.gain.value = Math.pow(+$("vol").value, 2) * 2; }
+$("vol").oninput = setVol;
+// audio is sent only while it is on (flag A on the server, shared by all clients):
+// stopping it here stops it for the others too. audioReq keeps the last request until
+// the server confirms it, so that an older info packet does not cancel it.
+let audioReq = null;
+$("audio").onclick = () => {
+  const on = !(actx && actx.state === "running");
+  if (!actx) openAudio();
+  else if (on) { an = 0; aplay = false; actx.resume(); }
+  else actx.suspend();
+  audioReq = on ? 1 : 0;
+  ctl({ A: audioReq });
+};
+function syncAudio() {
+  if (audioReq !== null && info.audio === audioReq) audioReq = null;
+  if (audioReq === null && !info.audio && actx && actx.state === "running") actx.suspend();
+}
+
+/* ---------- stream ---------- */
+const dec = new TextDecoder();
+function packet(type, d) {
+  if (type === 1) drawLine(d.slice());
+  else if (type === 2) pushAudio(d, false);
+  else if (type === 5) pushAudio(d, true);
+  else if (type === 4) showLevel(d);
+  else if (type === 6) sondePacket(d);
+  else if (type === 3) {
+    const old = info;
+    try { info = JSON.parse(dec.decode(d)); }
+    catch (e) { console.error("bad info packet", e); return; }   // so it does not stop the whole stream
+    if (actx && old && old.arate !== info.arate) openAudio();   // new sample rate -> new AudioContext
+    syncAudio();
+    updateUI();
+  }
+}
+
+async function run() {
+  for (;;) {
+    try {
+      const r = await fetch("/stream", { cache: "no-store" });
+      const rd = r.body.getReader();
+      let buf = new Uint8Array(0);
+      $("status").classList.remove("bad");
+      for (;;) {
+        const { value, done } = await rd.read();
+        if (done) break;
+        bytes += value.length;
+        const nb = new Uint8Array(buf.length + value.length);
+        nb.set(buf); nb.set(value, buf.length);
+        let p = 0;
+        while (nb.length - p >= 4) {
+          const len = nb[p + 2] | (nb[p + 3] << 8);
+          if (nb.length - p - 4 < len) break;
+          packet(nb[p], nb.subarray(p + 4, p + 4 + len));
+          p += 4 + len;
+        }
+        buf = nb.slice(p);
+      }
+    } catch (e) { /* falls through to a retry */ }
+    $("status").textContent = "no connection to the server, retrying in 2 s";
+    $("status").classList.add("bad");
+    await new Promise(r => setTimeout(r, 2000));
+  }
+}
+
+setInterval(() => {
+  if (!$("status").classList.contains("bad"))
+    $("status").textContent = (bytes / 1024).toFixed(1) + " KB/s" + (info ? ", " + (info.rate / 1e6).toFixed(3) + " MS/s" : "") +
+                              (info && info.ver ? " · sondeshow " + info.ver : "");
+  bytes = 0;
+  if (sondes.size) { drawSondes(); drawSky(); }     // refreshing "age" and the fading
+}, 1000);
+
+makeLut();
+loadBookmarks();
+loadHorizon();
+run();
+</script>
+</body>
+</html>

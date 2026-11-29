@@ -1,0 +1,73 @@
+# sondeshow settings. Copy as sondeshow.conf next to the program (or give it with -c file).
+# Format: name = value; # starts a comment. Command-line options take precedence.
+# Lines you do not need can be deleted or commented out — the defaults apply.
+
+# ---- receiver
+port      = 8080          # the web interface: http://<address>:8080/        (-p)
+device    = 0             # rtl-sdr dongle number                            (-d)
+freq      = 404800000     # start frequency, Hz                              (-f)
+rate      = 2048000       # 1024000, 2048000 or 2560000                      (-s)
+gain      = auto          # auto or dB, e.g. 40.2                            (-g)
+ppm       = 0             # dongle frequency correction                      (-P)
+waterfall = 15            # waterfall rows per second                        (-w)
+audio     = 16000         # 8000, 16000 or 32000                             (-a)
+
+# ---- sondes
+sonde     = 1             # 1 = decode from the start (otherwise from the web interface)  (-S)
+types     = auto          # auto, all or rs41,m10,dfm,imet54,lms6,meisei,mrz,mts01,cf06  (-T)
+#decoders = rs1729        # decoder folder (default: rs1729/ next to the program)  (-R)
+
+# ---- SondeHub (for now valid frames are only written to log, no upload)
+#callsign = LZ1ABC        # Latin letters and digits                         (-C)
+#position = 42.0,23.0,600   # the station: latitude, longitude, altitude in m (also for scanning)  (-L)
+#antenna  = dipole        #                                                  (-A)
+#log      = sondehub.log  # relative to the folder of this file              (-U)
+
+# ---- scanning the sondes flying nearby (list from SondeHub; needs position)
+scan        = 0           # 1 = scan from the start (otherwise from the web interface)
+scan_radius = 300         # km around the station
+scan_dwell  = 10          # s on a frequency with a signal but no frame yet
+scan_nosig  = 3.5         # s on a frequency with no signal at all (counted after the rotator arrives)
+scan_age    = 30          # min: sondes heard by someone in the last this many minutes
+scan_pause  = 120         # s pause after a whole round without a received sonde (only with a rotator)
+scan_hold   = 30          # s without a frame after which the sonde counts as lost -> the next one
+scan_max    = 0           # s at most per sonde after the first frame (more sondes); 0 = while it is heard
+scan_land   = 0           # m above the station: a falling sonde below this is followed to the end
+                          # (the last coordinates), even after scan_max; 0 = off
+
+# Horizon: sondes whose last position (from SondeHub) is below it are not scanned.
+# The lines horizon_position, horizon_k, elev_terrain and elev_build come from a
+# radio-visibility program (its horizon export) — copy them here.
+#   closer than scan_near km        — always scanned;
+#   from scan_near to scan_far km   — only if above the terrain (from close by the signal passes through buildings);
+#   farther than scan_far km        — if above the terrain and above the buildings.
+# Without elev_terrain the ideal horizon is used (0° with the Earth's curvature).
+scan_near   = 0           # km
+scan_far    = 0           # km
+scan_margin = 1           # ° below the horizon that are still scanned (inaccuracy, old data,
+                          # diffraction at the edge)
+#horizon_position = 42.0,23.0,600   # the exact antenna position (lat, lon, altitude above sea level in m)
+                          # for the horizon only; without it — position (which also goes to SondeHub)
+#horizon_k    = 1.33      # effective Earth radius k·R — the same k the angles were computed with
+#elev_terrain = 1.17,1.22,1.24, ...   # 360 angles (°) for azimuth 0°…359° (0 = north, clockwise);
+#elev_build   = -90,-90,2.10, ...     # may span several lines — each following one continues the list
+
+# ---- antenna rotator (azimuth only), hamlib rotctld protocol — as in auto_rx
+#rotator       = localhost:4533   # host:port; without it there is no rotator
+rot_tolerance = 10        # degrees: smaller changes do not turn the antenna
+rot_travel    = 90        # s at most for a turn (then it listens even if it has not arrived)
+rot_speed     = 0         # °/s, if the rotator has no feedback (p returns the last command):
+                          # the turn time is computed from the angle; 0 = trust the position from p
+
+# ---- radiosondy.info over APRS-IS (as in auto_rx): only the frames that passed the SondeHub filter
+#aprs_user   = LZ1ABC-4    # callsign, optionally with an SSID; no upload without it
+#aprs_pass   = 12345       # APRS-IS passcode for the callsign WITHOUT the SSID
+#aprs_server = radiosondy.info:14580   # do not use a general APRS-IS server: sondes clog the network
+aprs_rate   = 30          # s between objects of one sonde (min. 30 — as radiosondy.info asks)
+aprs_beacon = 30          # min between station beacons (needs position); 0 = no beacon
+
+# ---- bookmarks: shown above the spectrum and in the "Bookmarks" list (selecting = tuning)
+# bookmark = <MHz> [wfm|nfm|am|usb|lsb] text      (as many lines as you like; no # in the text)
+#bookmark = 145.500 nfm 2 m calling frequency
+#bookmark = 403.000 nfm Sondes
+#bookmark = 101.400 wfm Radio
