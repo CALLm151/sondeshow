@@ -48,8 +48,11 @@ python3 shcompare.py sondehub.log
 radio line of sight between the receiver and a sonde from SondeHub or a fixed transmitter: terrain
 profile with the Fresnel zone, and the horizon around the receiver from a GeoTIFF elevation file
 plus buildings from OpenStreetMap. Its "Horizon file" button writes the `horizon_position`,
-`horizon_k`, `elev_terrain` and `elev_build` lines for `sondeshow.conf`. It loads data from
-SondeHub, Open-Meteo, the Overpass API and map tile servers.
+`horizon_k`, `elev_terrain` and `elev_build` lines for `sondeshow.conf`. With "live" it follows the sonde
+through [SondeHub MQTT over WebSockets](https://github.com/projecthorus/sondehub-infra/wiki/MQTT-Websockets)
+(topic `sondes/<serial>`, with [MQTT.js](https://github.com/mqttjs/MQTT.js)); if that cannot be
+loaded, it asks SondeHub every 15 s. It loads data from SondeHub, Open-Meteo, the Overpass API
+and map tile servers.
 
 ## License
 

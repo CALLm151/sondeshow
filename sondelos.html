@@ -55,7 +55,7 @@
     <div class="row" id="sondebox" style="margin-top:10px">
       <label>Serial number<input id="serial" type="text" placeholder="e.g. W1234567"></label>
       <button id="go">🔄 Refresh</button>
-      <label class="chk"><input id="auto" type="checkbox"> auto every 15 s</label>
+      <label class="chk" title="Live packets from SondeHub over MQTT (sondes/<serial>); if that does not work – a query every 15 s"><input id="auto" type="checkbox"> live</label>
       <label title="GPS gives the height above the WGS84 ellipsoid; in Bulgaria the geoid (sea level) is ~40 m above it. −40 makes the sonde altitude comparable with the terrain.">Sonde altitude correction (m)<input id="altcorr" type="number" step="1" value="-40"></label>
     </div>
     <div class="row" id="txbox" style="margin-top:10px; display:none">
@@ -185,6 +185,11 @@ async function sondehubQuery(serial, duration) {
   catch (e) { throw new Error("SondeHub did not answer (" + e.message + ")"); }
 }
 
+// datetime is the sonde's own time: with ref_datetime "GPS" it is GPS time, 18 s ahead of UTC
+// (the leap seconds), so without this the last packet comes out "-15 s ago"
+const GPS_UTC_S = 18;
+const utcTime = f => f.ref_datetime === "GPS" ? new Date(Date.parse(f.datetime) - GPS_UTC_S * 1000).toISOString() : f.datetime;
+
 async function fetchSonde(serial) {
   const pick = data => {
     const fr = data && (data[serial] || Object.values(data)[0]);
@@ -196,8 +201,94 @@ async function fetchSonde(serial) {
   const last = Object.keys(frames).sort().pop();
   const f = frames[last];
   if (f.lat == null || f.lon == null) return null;
-  return { lat: +f.lat, lon: +f.lon, alt: +(f.alt || 0), time: last,
+  return { lat: +f.lat, lon: +f.lon, alt: +(f.alt || 0), time: utcTime({ ...f, datetime: last }),
            serial: f.serial || serial, temp: f.temp, freq: f.frequency };
+}
+
+// ---------- live packets: MQTT over WebSockets ----------
+// https://github.com/projecthorus/sondehub-infra/wiki/MQTT-Websockets
+// One topic, sondes/<serial>: only the packets of this sonde (from all receivers, so the same frame
+// may come several times – older or equal times are dropped). The starting position still comes from
+// the query above (the sonde may be silent or landed). The picture is redrawn at most every LIVE_MIN_MS.
+const MQTT_SRC = [
+  "https://cdn.jsdelivr.net/npm/mqtt@5.16.1/dist/mqtt.min.js",
+  "https://unpkg.com/mqtt@5.16.1/dist/mqtt.min.js",
+  "mqtt.min.js",                                  // optional: a copy next to the page on your server
+];
+const WS_DEFAULT = "wss://ws-reader.v2.sondehub.org/", LIVE_MIN_MS = 3000;
+let mq = null, mqTopic = null, mqUp = false, liveAt = null, liveTimer = null, lastDraw = 0;
+
+async function mqttStart(serial) {
+  const topic = `sondes/${serial}`;
+  if (mq) {                                       // already connected: only change the topic
+    if (mqTopic !== topic) { if (mqTopic) mq.unsubscribe(mqTopic); mqTopic = topic; mq.subscribe(topic); }
+    return true;
+  }
+  if (!window.mqtt) {
+    for (const src of MQTT_SRC) { if (await loadScript(src) && window.mqtt) break; }
+    if (!window.mqtt) return false;
+  }
+  let url = WS_DEFAULT;                           // SondeHub gives the address of the broker
+  try {
+    const r = await fetch("https://api.v2.sondehub.org/sondes/websocket", { cache: "no-store" });
+    const t = (await r.text()).trim().replace(/^"|"$/g, "");
+    if (r.ok && /^wss:\/\//.test(t)) url = t;
+  } catch (e) {}
+  if (!$("auto").checked) return true;            // switched off while waiting
+  mqTopic = topic;
+  // a unique client ID with a prefix for the program, as SondeHub asks
+  const id = "sondelos-" + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, "0")).join("");
+  mq = mqtt.connect(url, { clientId: id, clean: true, keepalive: 60, reconnectPeriod: 5000, connectTimeout: 20000 });
+  mq.on("connect", () => { mqUp = true; mq.subscribe(mqTopic); liveStatus(); });
+  mq.on("close", () => { if (mqUp) { mqUp = false; liveStatus(); } });
+  mq.on("error", e => console.warn("MQTT:", e.message));
+  mq.on("message", (topic, payload) => { if (topic === mqTopic) liveMessage(payload); });
+  return true;
+}
+
+function mqttStop() {
+  if (mq) mq.end(true);
+  mq = null; mqTopic = null; mqUp = false;
+  clearTimeout(liveTimer); liveTimer = null;
+}
+
+function liveStatus() {
+  if (!$("auto").checked || isTx()) return;
+  if (mqUp) msg("status", "", "");
+  else msg("status", "warn", "No live connection to SondeHub – reconnecting…");
+  if (sonde) update();                            // "live" / "asked at" in the stats
+}
+
+function liveMessage(payload) {
+  let fr;
+  try { fr = JSON.parse(new TextDecoder().decode(payload)); } catch (e) { return; }
+  for (const f of Array.isArray(fr) ? fr : [fr]) {
+    if (f.lat == null || f.lon == null || !f.datetime) continue;
+    const time = utcTime(f);
+    if (sonde && sonde.serial === f.serial && Date.parse(time) <= Date.parse(sonde.time)) continue;
+    if (sonde && sonde.serial !== f.serial) fitted = false;
+    sonde = { lat: +f.lat, lon: +f.lon, alt: +(f.alt || 0), time,
+              serial: f.serial, temp: f.temp, freq: f.frequency };
+    liveAt = new Date();
+    if (f.frequency) $("freq").value = (+f.frequency).toFixed(2);
+  }
+  if (liveAt && !liveTimer && !isTx()) {          // at most one redraw every LIVE_MIN_MS
+    liveTimer = setTimeout(() => { liveTimer = null; lastDraw = Date.now(); update(); },
+                           Math.max(0, lastDraw + LIVE_MIN_MS - Date.now()));
+  }
+}
+
+// "live": MQTT, and if the library or the broker cannot be reached – a query every 15 s as before
+async function setLive() {
+  clearInterval(timer); timer = null;
+  if (!$("auto").checked) { mqttStop(); return; }
+  await refresh(true);
+  const serial = $("serial").value.trim();
+  if (!$("auto").checked || !serial) return;
+  if (!await mqttStart(serial)) {
+    msg("status", "warn", "Live packets are not available (the MQTT library does not load) – asking every 15 s.");
+    timer = setInterval(() => refresh(false), 15000);
+  }
 }
 
 // Open-Meteo: Copernicus DEM 90 m, up to 100 points per request
@@ -426,7 +517,10 @@ function initMap() {
   }));
   order.forEach((ly, i) => ly.on("tileload", () => { if (i === current) errors = 0; }));
   map.on("baselayerchange", e => { current = order.indexOf(e.layer); errors = 0; });
-  order[0].addTo(map);
+  // opened as a file: the browser sends no Referer and OpenStreetMap answers with a 403 picture
+  // ("Access blocked") – it loads like a normal tile, so the switching above does not notice it
+  if (location.protocol === "file:") current = 2;
+  order[current].addTo(map);
   L.control.layers(layers).addTo(map);
   const icon = c => L.divIcon({ className: "", iconSize: [16, 16],
     html: `<div style="width:16px;height:16px;border-radius:50%;background:${c};border:2px solid #fff;box-shadow:0 0 3px #0008"></div>` });
@@ -483,8 +577,10 @@ async function refresh(manual = true) {
     const s = await fetchSonde(serial);
     if (!s) { msg("status", "warn", `No data for <b>${serial}</b> in the last 3 hours.`); return; }
     if (sonde && sonde.serial !== s.serial) fitted = false;
-    sonde = s;
+    // a live packet may already be newer than the query
+    if (!(sonde && sonde.serial === s.serial && Date.parse(sonde.time) > Date.parse(s.time))) sonde = s;
     lastFetchAt = new Date();
+    if (mq) mqttStart(serial);                    // live and a new serial number: change the topic
     if (s.freq) $("freq").value = (+s.freq).toFixed(2);
     if (manual) msg("status", "", "");
     await update();
@@ -584,7 +680,8 @@ async function doUpdate() {
     tgtStat = ["Sonde", `${snAlt.toFixed(0)} m`,
       `GPS ${T.alt.toFixed(0)} m ${altCorr >= 0 ? "+" : "−"} ${Math.abs(altCorr)}` +
       (T.temp != null ? ` · ${(+T.temp).toFixed(1)} °C` : "")];
-    lastStat = ["Last packet", age, `${T.serial} · asked at ${lastFetchAt ? lastFetchAt.toLocaleTimeString("en-GB") : "–"}`];
+    lastStat = ["Last packet", age, `${T.serial} · ` + (mqUp ? "live" + (liveAt ? `, got at ${liveAt.toLocaleTimeString("en-GB")}` : "")
+                                     : `asked at ${lastFetchAt ? lastFetchAt.toLocaleTimeString("en-GB") : "–"}`)];
   }
 
   $("stats").innerHTML = [
@@ -1163,10 +1260,7 @@ showMode();
 $("serial").addEventListener("keydown", e => { if (e.key === "Enter") refresh(); });
 ["rxlat", "rxlon", "anth", "freq"].forEach(id => $(id).addEventListener("change", update));
 $("k").addEventListener("input", () => { $("kval").textContent = (+$("k").value).toFixed(2); update(); });
-$("auto").addEventListener("change", () => {
-  clearInterval(timer);
-  if ($("auto").checked) { refresh(true); timer = setInterval(() => refresh(false), 15000); }
-});
+$("auto").addEventListener("change", setLive);
 $("real").addEventListener("change", update);
 
 // terrain: Open-Meteo or GeoTIFF
