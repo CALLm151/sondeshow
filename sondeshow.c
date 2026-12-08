@@ -794,8 +794,8 @@ static void usage(const char *p)
         "  -T  sonde decoders: auto (default) = detector, then only the detected type;\n"
         "      a list of several types = auto only among them; one type = only that one;\n"
         "      all = all at once (heavy for a slow CPU such as an Orange Pi)\n"
-        "  -C  callsign for SondeHub; for now valid frames are only written to the -U file\n"
-        "      (one JSON per line), no upload\n", p);
+        "  -C  callsign for SondeHub; valid frames are written to the -U file (one JSON per line)\n"
+        "      and, with sondehub = 1 in the settings file, uploaded to SondeHub\n", p);
     exit(1);
 }
 
@@ -805,6 +805,9 @@ static void usage(const char *p)
 
 static struct {
     int port, devidx, ppm, sonde, decmask, decauto, scan;
+    int sondehub;
+    double sh_rate;
+    const char *sh_email;
     double gain, scan_radius, scan_dwell, scan_age, scan_nosig, scan_pause, scan_hold, scan_max, scan_land, rot_tol, rot_travel, rot_speed, aprs_rate, aprs_beacon;
     const char *rotator, *aprs_user, *aprs_pass, *aprs_server;
     const char *hz_pos;              /* horizon_position */
@@ -818,7 +821,8 @@ enum { O_SCAN = 256, O_SCAN_RADIUS, O_SCAN_DWELL, O_SCAN_AGE, O_SCAN_NOSIG, O_SC
        O_SCAN_HOLD, O_SCAN_MAX, O_SCAN_LAND,
        O_ROTATOR, O_ROT_TOL, O_ROT_TRAVEL, O_ROT_SPEED, O_BOOKMARK,
        O_APRS_USER, O_APRS_PASS, O_APRS_SERVER, O_APRS_RATE, O_APRS_BEACON,
-       O_HZ_POS, O_ELEV_T, O_ELEV_B, O_HZ_K, O_SCAN_NEAR, O_SCAN_FAR, O_SCAN_MARGIN };   /* file only */
+       O_HZ_POS, O_ELEV_T, O_ELEV_B, O_HZ_K, O_SCAN_NEAR, O_SCAN_FAR, O_SCAN_MARGIN,
+       O_SONDEHUB, O_SH_RATE, O_SH_EMAIL, O_SH_COMPRESS };   /* file only */
 static const struct { const char *name; int c; } opt_names[] = {
     { "port", 'p' }, { "device", 'd' }, { "freq", 'f' }, { "rate", 's' }, { "gain", 'g' },
     { "ppm", 'P' }, { "waterfall", 'w' }, { "audio", 'a' }, { "decoders", 'R' },
@@ -832,6 +836,8 @@ static const struct { const char *name; int c; } opt_names[] = {
     { "aprs_rate", O_APRS_RATE }, { "aprs_beacon", O_APRS_BEACON },
     { "horizon_position", O_HZ_POS }, { "elev_terrain", O_ELEV_T }, { "elev_build", O_ELEV_B }, { "horizon_k", O_HZ_K },
     { "scan_near", O_SCAN_NEAR }, { "scan_far", O_SCAN_FAR }, { "scan_margin", O_SCAN_MARGIN },
+    { "sondehub", O_SONDEHUB }, { "sondehub_rate", O_SH_RATE }, { "sondehub_email", O_SH_EMAIL },
+    { "sondehub_compress", O_SH_COMPRESS },
 };
 
 /* bookmarks: "bookmark = <MHz> [wfm|nfm|am|usb|lsb] text" (may repeat), for GET /bookmarks */
@@ -902,6 +908,12 @@ static int set_opt(int c, const char *v)
     case O_APRS_USER: opt.aprs_user = v; return 1;
     case O_APRS_PASS: opt.aprs_pass = v; return 1;
     case O_APRS_SERVER: opt.aprs_server = v; return 1;
+    case O_SH_EMAIL: opt.sh_email = v; return 1;
+    case O_SH_COMPRESS:
+        if (!strcmp(v, "gzip")) upload_gzip = 1;
+        else if (!strcmp(v, "plain")) upload_gzip = 0;
+        else return 0;
+        return 1;
     case 'T': return (opt.decmask = sonde_parse(v, &opt.decauto)) != 0;
     case 'g': if (!strcmp(v, "auto")) { opt.gain = -1; return 1; } break;
     }
@@ -934,6 +946,8 @@ static int set_opt(int c, const char *v)
     case O_SCAN_NEAR: opt.scan_near = d; return d >= 0 && d <= 1000;
     case O_SCAN_FAR: opt.scan_far = d; return d >= 0 && d <= 1000;
     case O_SCAN_MARGIN: opt.scan_margin = d; return d >= 0 && d <= 30;
+    case O_SONDEHUB: opt.sondehub = d != 0; return d == 0 || d == 1;
+    case O_SH_RATE: opt.sh_rate = d; return d >= 10 && d <= 600;
     }
     return 0;
 }
@@ -1032,6 +1046,13 @@ int main(int argc, char **argv)
 
     signal(SIGPIPE, SIG_IGN);
     fft_init();
+    if (opt.sondehub && !(opt.up_cs && opt.up_cs[0])) {
+        fprintf(stderr, "sondehub = 1 needs a callsign (callsign = ... or -C)\n");
+        return 1;
+    }
+    upload_sondehub = opt.sondehub;
+    if (opt.sh_rate > 0) upload_rate = opt.sh_rate;
+    upload_email = opt.sh_email;
     if (!upload_init(opt.up_cs, opt.up_pos, opt.up_ant, opt.up_log)) return 1;
     sonde_n = sonde_init(opt.dec_dir, argv[0]);
     if (opt.sonde && sonde_n) { ctl.sonde = 1; ctl.mode = M_NFM; }
@@ -1150,6 +1171,7 @@ int main(int argc, char **argv)
         sonde_poll(pfd + nconn, nsc - nconn);
         scan_poll(pfd + nsc, np - nsc);
         sonde_tick();
+        upload_tick();
         scan_tick();
         rot_tick();
 

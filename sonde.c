@@ -359,7 +359,12 @@ static void sonde_apply(void)
 void sonde_config(int en, int mask, int autom, uint32_t center, uint32_t tune)
 {
     /* another frequency or other types -> auto mode searches again */
-    int research = center != cur_center || tune != cur_tune;
+    int retuned = center != cur_center || tune != cur_tune;
+    int research = retuned;
+    /* another frequency: the running decoders still hold a few seconds of the old signal, and a
+       frame from it would get the new frequency (and could be another sonde) -> start them anew.
+       In auto mode sonde_apply() stops them anyway; with fixed types they would keep running. */
+    if (retuned) dec_stop();
     if (mask) {
         research |= mask != dmask || autom != dauto;
         dmask = mask;

@@ -13,7 +13,9 @@ from a browser: waterfall, demodulated audio, and live sonde telemetry.
   Types are detected automatically.
 - **Telemetry log:** frames are written in the
   [SondeHub telemetry format](https://github.com/projecthorus/sondehub-infra/wiki/SondeHub-Telemetry-Format),
-  one JSON object per line. Upload to SondeHub is not enabled yet.
+  one JSON object per line, and uploaded to SondeHub with `sondehub = 1` (collected and sent
+  together every 30 s, as auto_rx does). SondeHub accepts data only from software on its list.
+  Only RS41, M10/M20 and DFM (incl. PS-15) frames are logged and uploaded, to SondeHub and APRS.
 - **radiosondy.info:** sondes are reported over APRS-IS.
 - **Scanning:** cycles through the sondes flying nearby, using the SondeHub list. It can skip
   sondes below the local horizon, using a terrain and buildings mask in 1° steps.

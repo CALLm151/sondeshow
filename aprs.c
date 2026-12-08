@@ -84,6 +84,10 @@ static int object_name(const char *js, const char *type, const char *id, char *o
         const char *u, *d = strrchr(id, '-');
         if (!js_str(js, "rawid", raw, sizeof raw) || !(u = strchr(raw, '_')) || strlen(u) < 3 || !d) return 0;
         snprintf(n, sizeof n, "ME%.2s%s", u + 1, d + 1);
+    } else if (!strcmp(type, "DFM")) {                   /* "D" + the serial as a number (DFM-06: hex → none) */
+        const char *s = id + 4;
+        if (strncmp(id, "DFM-", 4) || !*s || strspn(s, "0123456789") != strlen(s)) return 0;
+        snprintf(n, sizeof n, "D%ld", strtol(s, NULL, 10));
     }
     size_t l = strlen(n);
     if (!l || l > 9) return 0;

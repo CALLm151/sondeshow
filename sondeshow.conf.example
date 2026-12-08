@@ -17,11 +17,16 @@ sonde     = 1             # 1 = decode from the start (otherwise from the web in
 types     = auto          # auto, all or rs41,m10,dfm,imet54,lms6,meisei,mrz,mts01,cf06  (-T)
 #decoders = rs1729        # decoder folder (default: rs1729/ next to the program)  (-R)
 
-# ---- SondeHub (for now valid frames are only written to log, no upload)
+# ---- SondeHub: valid frames go to the log and, with sondehub = 1, to SondeHub
 #callsign = LZ1ABC        # Latin letters and digits                         (-C)
-#position = 42.0,23.0,600   # the station: latitude, longitude, altitude in m (also for scanning)  (-L)
+#position = 42.0,23.0,600   # the station: latitude, longitude, altitude in m (also for scanning
+                          # and for the station on the SondeHub map)        (-L)
 #antenna  = dipole        #                                                  (-A)
 #log      = sondehub.log  # relative to the folder of this file              (-U)
+sondehub       = 0        # 1 = upload to SondeHub (needs callsign; uses the curl program)
+sondehub_rate  = 30       # s: the frames are collected and sent together this often (10…600)
+sondehub_compress = gzip  # gzip (smaller, as auto_rx; uses the gzip program) or plain (JSON as it is)
+#sondehub_email = me@example.com   # optional, so the SondeHub admins can contact you about problems
 
 # ---- scanning the sondes flying nearby (list from SondeHub; needs position)
 scan        = 0           # 1 = scan from the start (otherwise from the web interface)
