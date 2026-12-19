@@ -16,6 +16,7 @@
   --thr: #ffd36e;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body {
   display: flex; flex-direction: column;
@@ -60,10 +61,15 @@ button:hover, select:hover { border-color: var(--dim); }
 .meter input::-webkit-slider-thumb { -webkit-appearance: none; width: 4px; height: 24px; background: var(--thr); border: 0; }
 .meter input::-moz-range-thumb { width: 4px; height: 24px; background: var(--thr); border: 0; border-radius: 0; }
 .meter input::-moz-range-track { background: transparent; }
+#sqlbl { width: 290px; }
+#sqlbl .meter { width: 100%; }
+#sqlbl > span:first-child { white-space: nowrap; }
 #sqtxt { font-variant-numeric: tabular-nums; }
 
 #status { margin-left: auto; color: var(--dim); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
 #status.bad { color: #ff9b7a; }
+/* the sonde table lies over the waterfall, at its bottom right; on a small screen it is below (see @media) */
+#main { position: relative; flex: 1 0 260px; display: flex; flex-direction: column; }
 #view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; cursor: crosshair; }
 canvas { display: block; width: 100%; }
 #scale { height: 22px; background: var(--panel); }
@@ -80,6 +86,8 @@ canvas { display: block; width: 100%; }
   text-shadow: 0 1px 2px #000; }
 
 /* sondes */
+#sonderow { gap: 8px 28px; align-items: center; margin-left: -14px; margin-right: -14px; margin-bottom: -8px; padding: 6px 14px 6px 11px;
+  border-left: 3px solid var(--vfd); background: rgba(111, 245, 207, .05); }
 #sondebox { display: flex; align-items: center; gap: 8px; padding-bottom: 2px; }
 #sondebox[hidden] { display: none; }
 #sondebox label.chk { padding-bottom: 0; }
@@ -96,7 +104,7 @@ canvas { display: block; width: 100%; }
 #rotst.err { color: #e66; }
 #rotaz { width: 8ch; }
 #afc { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; min-width: 9ch; }
-#sondes { position: absolute; bottom: 10px; right: 10px; max-width: calc(100% - 20px); max-height: calc(100% - 180px);
+#sondes { position: absolute; bottom: 10px; right: 10px; max-width: calc(100% - 20px); max-height: max(130px, calc(100% - 180px));
   overflow: auto; cursor: default; background: rgba(21, 39, 58, .94); border: 1px solid var(--edge);
   border-radius: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
 #sondes table { border-collapse: collapse; }
@@ -109,12 +117,78 @@ canvas { display: block; width: 100%; }
 #sondes a { color: var(--text); }
 #sondes .old td { opacity: .5; }
 #sondes .empty { color: var(--dim); padding: 8px 10px; }
+#sondes .card { border-bottom: 1px solid var(--edge); }
+#sondes .card > button { display: flex; flex-wrap: wrap; gap: 2px 12px; width: 100%; min-height: 44px; padding: 7px 10px;
+  border: 0; background: none; text-align: left; font-size: 14px; align-items: center; }
+#sondes .card .age { margin-left: auto; color: var(--dim); }
+#sondes .card .main { flex-basis: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+#sondes .card dl { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 14px; margin: 0; padding: 0 10px 10px; font-size: 14px; }
+#sondes .card dl > .wide { grid-column: 1 / -1; }
+#sondes .card dl > div { display: flex; gap: 8px; }
+#sondes .card dt { color: var(--dim); min-width: 4.6em; }
+#sondes .card dd { margin: 0; }
+#sondes .card.old { opacity: .5; }
+
+/* touch: the canvases handle the gestures themselves (see "touch" below) */
+#scale, #spec, #wf { touch-action: pan-y; }   /* up and down still scrolls the page */
+.step, #more, #hintt { display: none; }
+
+/* phone (also turned sideways): the same condition as "compact" in the script */
+@media (max-width: 860px), (max-height: 480px) {
+  html { height: auto; }
+  body { height: auto; min-height: 100dvh; }       /* the page scrolls instead of squeezing everything in */
+  #main { display: contents; }
+  #view { order: 1; flex: 1 0 260px; }
+  #sky { order: 2; }
+  header { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 10px; padding: 8px 10px; }
+  header:not(.open) .more:not(.bad) { display: none; }
+  .row:not(#sonderow) { display: contents; }
+  input, select, button { font-size: 16px; min-height: 40px; }   /* under 16px iOS zooms the page on focus */
+  input[type=checkbox] { width: 20px; height: 20px; min-height: 0; }
+  .step { display: block; width: 48px; font-size: 24px; line-height: 1; padding: 0; }
+  #more { display: block; order: 3; margin-left: auto; }
+  #more[aria-expanded=true] { border-color: var(--vfd); }
+  #freq { flex: 1 1 146px; width: 146px; min-width: 0; text-align: center; }
+  .unit { margin: 0 0 8px; }
+  #down, #freq, .unit, #up { order: 1; }
+  label:has(> #mode) { order: 2; flex: 1 1 90px; min-width: 0; font-size: 0; gap: 0; }                   /* only the list, without its caption */
+  #audio { order: 2; }
+  #sqlbl { order: 4; flex: 1 1 100%; width: auto; }
+  .meter, .meter input[type=range] { height: 32px; min-height: 0; }
+  .meter input::-webkit-slider-thumb { width: 10px; height: 32px; }
+  .meter input::-moz-range-thumb { width: 10px; height: 32px; }
+  #sonderow { order: 5; flex: 1 1 100%; margin: 0 -10px -8px; padding: 6px 10px 6px 7px; gap: 4px 16px; }
+  #sondebox, #rotbox { flex-wrap: wrap; }
+  header .more { order: 6; }
+  #sonderow .more { order: 0; }
+  label.chk { min-height: 36px; padding-bottom: 0; }
+  #status { margin-left: 0; text-align: left; flex: 1 1 100%; }
+  #hint, #afc:empty { display: none; }
+  #hintt { display: block; position: absolute; left: 10px; bottom: 8px; color: var(--dim); font-size: 12px;
+    pointer-events: none; text-shadow: 0 1px 2px #000; }
+  #spec { height: 80px; }
+  #sky { height: 100px; }
+  #sondes { order: 3; position: static; max-width: none; max-height: none; border-width: 1px 0 0; border-radius: 0;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); align-items: start; }
+}
+@media (max-height: 480px) {
+  #spec { height: 50px; }
+  #sky { height: 70px; }
+  #freq, label:has(> #mode) { flex-grow: 0; }
+  label:has(> #mode) { flex-basis: 140px; }
+  #view { flex-basis: 170px; }
+}
+@media (max-width: 640px) {
+  header::after { content: ""; order: 1; flex: 1 1 100%; margin-top: -8px; }   /* a new line after the frequency */
+}
 </style>
 </head>
 <body>
 <header>
   <div class="row">
+    <button id="down" class="step" type="button" aria-label="One step down">−</button>
     <input id="freq" aria-label="Frequency in MHz" inputmode="decimal" autocomplete="off"><span class="unit">MHz</span>
+    <button id="up" class="step" type="button" aria-label="One step up">+</button>
     <label>Mode
       <select id="mode">
         <option value="wfm">FM broadcast</option>
@@ -124,15 +198,33 @@ canvas { display: block; width: 100%; }
         <option value="lsb">LSB</option>
       </select>
     </label>
-    <label>Bandwidth, kHz <input id="bw" type="number"></label>
-    <label class="chk"><input id="stereo" type="checkbox"> Stereo <span id="stlamp" class="lamp" title="Pilot tone present"></span></label>
-    <label>Squelch: <span id="sqtxt">off</span>
+    <label class="more">Bandwidth, kHz <input id="bw" type="number"></label>
+    <label class="chk more"><input id="stereo" type="checkbox"> Stereo <span id="stlamp" class="lamp" title="Pilot tone present"></span></label>
+    <label id="sqlbl" title="SNR = signal-to-noise ratio in the received band"><span>Squelch: <span id="sqtxt">off</span></span>
       <span class="meter"><span id="lvl"></span><input id="sq" type="range" min="-110" max="-10" step="1" value="-110" aria-label="Squelch threshold"></span>
     </label>
+  </div>
+  <div class="row">
+    <label class="more">Centre, MHz <input id="center" type="number" step="0.1"></label>
+    <label id="bmlbl" class="more" hidden>Bookmarks <select id="bm"><option value="">—</option></select></label>
+    <label class="more">Gain <select id="gain"><option value="auto">auto</option></select></label>
+    <label class="more">Audio, kHz
+      <select id="arate"><option value="8000">8</option><option value="16000">16</option><option value="32000">32</option></select>
+    </label>
+    <label class="more">Volume <input id="vol" type="range" min="0" max="1" step="0.01" value="0.7"></label>
+    <button id="audio">Start audio</button>
+    <button id="more" type="button" aria-expanded="false">Settings</button>
+    <label class="more">Waterfall, dB
+      <span><input id="lo" type="range" min="-130" max="0" value="-80"> <input id="hi" type="range" min="-130" max="0" value="-30"></span>
+    </label>
+    <button id="auto" class="more">Auto levels</button>
+    <div id="status" class="more">connecting…</div>
+  </div>
+  <div class="row" id="sonderow" hidden>
     <span id="sondebox" hidden>
       <label class="chk" title="Decoding of weather radiosondes (RS41, M10/M20, DFM etc.); turns FM narrow on">
         <input id="sonde" type="checkbox"> Sondes</label>
-      <select id="dectype" aria-label="Sonde type" title="Which decoders run. All at once need a lot of CPU — on a slow computer choose one type."></select>
+      <select id="dectype" class="more" aria-label="Sonde type" title="Which decoders run. All at once need a lot of CPU — on a slow computer choose one type."></select>
       <span id="detst"></span>
       <span id="afc"></span>
       <label class="chk" id="scanlbl" title="Cycles through the sondes heard nearby by SondeHub in the last minutes; changing the frequency manually stops it">
@@ -142,35 +234,23 @@ canvas { display: block; width: 100%; }
     </span>
     <span id="rotbox" hidden>
       <span id="rotst"></span>
-      <input id="rotaz" type="number" min="0" max="359" step="1" placeholder="az°" aria-label="Rotator azimuth, degrees">
-      <button id="rotgo" type="button" title="Turn the antenna to this azimuth (turns “Track” off)">Turn</button>
+      <input id="rotaz" class="more" type="number" min="0" max="359" step="1" placeholder="az°" aria-label="Rotator azimuth, degrees">
+      <button id="rotgo" class="more" type="button" title="Turn the antenna to this azimuth (turns “Track” off)">Turn</button>
       <label class="chk" title="The antenna tracks the sonde being received and is pointed while scanning">
         <input id="rotauto" type="checkbox"> Track</label>
     </span>
   </div>
-  <div class="row">
-    <label>Centre, MHz <input id="center" type="number" step="0.1"></label>
-    <label id="bmlbl" hidden>Bookmarks <select id="bm"><option value="">—</option></select></label>
-    <label>Gain <select id="gain"><option value="auto">auto</option></select></label>
-    <label>Audio, kHz
-      <select id="arate"><option value="8000">8</option><option value="16000">16</option><option value="32000">32</option></select>
-    </label>
-    <label>Volume <input id="vol" type="range" min="0" max="1" step="0.01" value="0.7"></label>
-    <button id="audio">Start audio</button>
-    <label>Waterfall, dB
-      <span><input id="lo" type="range" min="-130" max="0" value="-80"> <input id="hi" type="range" min="-130" max="0" value="-30"></span>
-    </label>
-    <button id="auto">Auto levels</button>
-    <div id="status">connecting…</div>
-  </div>
 </header>
+<div id="main">
 <div id="view">
   <canvas id="scale"></canvas>
   <canvas id="spec"></canvas>
   <canvas id="wf"></canvas>
   <div id="band"></div>
   <div id="hint">Click — tune, wheel — step (Shift ×10), Ctrl+wheel — bandwidth</div>
-  <div id="sondes" hidden></div>
+  <div id="hintt">Tap — tune, drag — fine tuning, pinch — bandwidth</div>
+</div>
+<div id="sondes" hidden></div>
 </div>
 <canvas id="sky" hidden></canvas>
 <script>
@@ -178,7 +258,17 @@ canvas { display: block; width: 100%; }
 const $ = id => document.getElementById(id);
 const STEP = { wfm: 50e3, nfm: 1e3, am: 1e3, usb: 100, lsb: 100 };
 const SQ_OFF = -110, WFH = 600;
-let info = null, last = null, autoLines = 5, bytes = 0, level = -127.5;
+let info = null, last = null, autoLines = 5, bytes = 0, level = -127.5, snr = null;
+
+// phone layout — the same condition as @media in the style
+const compact = matchMedia("(max-width: 860px), (max-height: 480px)");
+compact.addEventListener("change", () => { updateUI(); if (last) drawSpec(); });
+$("more").addEventListener("click", () => {
+  const on = document.querySelector("header").classList.toggle("open");
+  $("more").setAttribute("aria-expanded", on);
+  updateUI();                        // the canvases have a new size
+  if (last) drawSpec();
+});
 
 /* ---------- control ---------- */
 function ctl(p) { fetch("/ctl?" + new URLSearchParams(p), { cache: "no-store" }).catch(() => {}); }
@@ -203,6 +293,9 @@ function tune(f) {
   ctl(p);
   updateUI();
 }
+
+$("down").addEventListener("click", () => { if (info) tune(info.tune - STEP[info.mode]); });
+$("up").addEventListener("click", () => { if (info) tune(info.tune + STEP[info.mode]); });
 
 function setBw(hz) {
   hz = Math.round(Math.min(info.bwmax, Math.max(info.bwmin, hz)));
@@ -254,7 +347,7 @@ $("bm").addEventListener("change", () => { const b = bookmarks[$("bm").value]; $
 function bmAt(e) {
   if (!info || e.target !== $("spec") || !bookmarks.length) return null;
   const r = $("view").getBoundingClientRect(), lo = info.center - info.rate / 2;
-  let best = null, bd = 6;
+  let best = null, bd = e.pointerType === "touch" ? 14 : 6;
   for (const b of bookmarks) {
     const d = Math.abs((b[0] - lo) / info.rate * r.width - (e.clientX - r.left));
     if (d < bd) { bd = d; best = b; }
@@ -263,14 +356,12 @@ function bmAt(e) {
 }
 $("spec").addEventListener("mousemove", e => { const b = bmAt(e); $("spec").title = b ? fmtMHz(b[0], 4) + " MHz " + (b[1] ? b[1].toUpperCase() + " " : "") + "— " + b[2] : ""; });
 
-for (const ev of ["click", "wheel"]) $("sondes").addEventListener(ev, e => e.stopPropagation());
-
 function xToFreq(e) {
   const r = $("view").getBoundingClientRect();
   return info.center + ((e.clientX - r.left) / r.width - 0.5) * info.rate;
 }
 $("view").addEventListener("click", e => {
-  if (!info) return;
+  if (!info || performance.now() - dragEnd < 400) return;
   const bk = bmAt(e);
   if (bk) { bmGo(bk); return; }
   const b = bandEdges(), mid = info.mode.endsWith("sb") ? (b[0] + b[1]) / 2 : 0;  // for SSB the click is in the middle of the band
@@ -284,11 +375,67 @@ $("view").addEventListener("wheel", e => {
   else tune(info.tune + dir * STEP[info.mode] * (e.shiftKey ? 10 : 1));
 }, { passive: false });
 
+/* touch: one finger dragged = fine tuning (the band moves 4 times slower than the finger), two = bandwidth.
+   A tap is an ordinary click. The server gets the new frequency while dragging only without sonde
+   decoding: there every change restarts the decoders, so it is sent once, at the end. */
+const fingers = new Map();           // pointerId -> x, y
+let drag = null, dragEnd = -1e9, dragSent = 0;
+function fingerDist() { const [a, b] = [...fingers.values()]; return Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])); }
+$("view").addEventListener("pointerdown", e => {
+  if (e.pointerType !== "touch" || !info || e.target.tagName !== "CANVAS") return;
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (fingers.size === 1) drag = { x: e.clientX, tune: info.tune };
+  else if (fingers.size === 2) {
+    if (drag && drag.on) tune(info.tune);
+    drag = { dist: fingerDist(), bw: info.bw };
+  }
+});
+addEventListener("pointermove", e => {
+  if (!fingers.has(e.pointerId) || !drag || !info) return;
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (drag.dist) {
+    if (fingers.size < 2) return;
+    drag.on = true;
+    drag.newBw = Math.round(Math.min(info.bwmax, Math.max(info.bwmin, drag.bw * fingerDist() / drag.dist)));
+  } else {
+    const dx = e.clientX - drag.x;
+    if (!drag.on && Math.abs(dx) < 10) return;
+    if (!drag.on) { drag.on = true; drag.x = e.clientX; return; }
+    const st = STEP[info.mode], half = info.rate * 0.45;
+    const f = drag.tune + dx / $("view").clientWidth * info.rate / 4;
+    drag.newTune = Math.round(Math.min(info.center + half, Math.max(info.center - half, f)) / st) * st;
+    if (!info.sonde && drag.newTune !== info.tune && performance.now() - dragSent > 150) {
+      dragSent = performance.now();
+      ctl({ t: drag.newTune });
+    }
+  }
+  dragKeep();
+  updateUI();
+});
+// the values under the finger stay, whatever the server still reports
+function dragKeep() {
+  if (!drag || !info) return;
+  if (drag.newTune) info.tune = drag.newTune;
+  if (drag.newBw) info.bw = drag.newBw;
+}
+for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, e => {
+  if (!fingers.delete(e.pointerId) || !drag) return;
+  if (drag.on) {
+    dragEnd = performance.now();     // no click after a drag
+    if (drag.newBw) setBw(drag.newBw);
+    else if (drag.newTune) tune(drag.newTune);
+  }
+  drag = null;                       // after a pinch the other finger does nothing until it is lifted
+});
+
 /* ---------- drawing ---------- */
 function fmtMHz(f, d) { return (f / 1e6).toFixed(d); }
 
+// signal-to-noise ratio in the channel; -5 is the lowest value the server gives (= only noise)
+function fmtSnr(v, d) { return typeof v !== "number" ? "–" : v <= -5 ? "< −5 dB" : v.toFixed(d).replace("-", "−") + " dB"; }
+
 function showSquelch(v) {
-  $("sqtxt").textContent = (v <= SQ_OFF ? "off" : v + " dB") + ", signal " + Math.round(level) + " dB";
+  $("sqtxt").textContent = (v <= SQ_OFF ? "off" : v + " dB") + ", signal " + Math.round(level) + " dB, SNR " + fmtSnr(snr, 0);
 }
 
 function updateUI() {
@@ -304,6 +451,7 @@ function updateUI() {
   $("stereo").checked = !!info.stereo;
   $("stereo").disabled = !wide;
   $("sondebox").hidden = !info.decs;
+  $("sonderow").hidden = !info.decs && !info.rot;
   $("sonde").checked = !!info.sonde;
   showDecTypes();
   showScan();
@@ -432,6 +580,8 @@ addEventListener("resize", () => { drawScale(); drawSpec(); drawSky(); });
 
 function showLevel(d) {
   level = d[0] / 2 - 127.5;
+  const sn = d.length >= 6 ? (d[4] | (d[5] << 8)) << 16 >> 16 : -32768;
+  snr = sn === -32768 ? null : sn / 10;
   $("lvl").style.width = Math.min(100, Math.max(0, (level - SQ_OFF) / (-10 - SQ_OFF) * 100)) + "%";
   $("lvl").classList.toggle("closed", !(d[1] & 2));
   $("stlamp").classList.toggle("on", !!(d[1] & 1));
@@ -517,7 +667,7 @@ function age(s) {
 }
 
 /* ---------- the horizon: the sondes from SondeHub (when scanning) and the decoded ones (with "Sondes") ---------- */
-let horizon = null, skyDots = [];
+let horizon = null, skyDots = [], skyTip = null;   // skyTip: the tapped sonde (there is no mouse tooltip on a phone)
 async function loadHorizon() {
   try { horizon = await (await fetch("/horizon", { cache: "no-store" })).json(); } catch (e) { horizon = null; }
   drawSky();
@@ -580,11 +730,13 @@ function drawSky() {
   g.beginPath(); g.moveTo(m.l, Y(0)); g.lineTo(W - m.r, Y(0)); g.stroke(); g.setLineDash([]);
   // legend (under the dots)
   g.font = "11px system-ui"; g.textAlign = "right"; g.textBaseline = "top";
-  const lt = (T ? "terrain" : "no terrain (ideal horizon)") + (B ? " + buildings" : "") +
+  const tip = skyTip && performance.now() - skyTip.t < 6000 ? skyTip.text : "";
+  const lt = tip || (T ? "terrain" : "no terrain (ideal horizon)") + (B ? " + buildings" : "") + (compact.matches ? "" :
              (hz.near ? `, always within ${hz.near} km` : "") + (B && hz.far ? `, buildings beyond ${hz.far} km` : "") +
-             (hz.margin != null ? `, margin ${hz.margin}°` : "");
-  g.fillStyle = "rgba(21,39,58,.8)"; g.fillRect(W - m.r - g.measureText(lt).width - 8, m.t, g.measureText(lt).width + 8, 15);
-  g.fillStyle = "#8299ad"; g.fillText(lt, W - m.r - 4, m.t + 1);
+             (hz.margin != null ? `, margin ${hz.margin}°` : ""));
+  const lw = Math.min(g.measureText(lt).width, W - m.l - m.r - 8);
+  g.fillStyle = "rgba(21,39,58,.8)"; g.fillRect(W - m.r - lw - 8, m.t, lw + 8, 15);
+  g.fillStyle = tip ? "#dbe6ee" : "#8299ad"; g.fillText(lt, W - m.r - 4, m.t + 1, lw);
   // the sondes: red = not received yet, green = received; hollow = below the horizon (not scanned)
   skyDots = [];
   const cur = dots.filter(d => d[2] & 4);
@@ -598,7 +750,7 @@ function drawSky() {
       g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 8, 0, 7); g.stroke();
       g.font = "bold 11px system-ui"; g.fillStyle = "#dbe6ee"; g.textBaseline = "bottom";
       g.textAlign = x > W - 120 ? "right" : "left";
-      g.fillText(ser + " " + el.toFixed(1) + "°", x + (x > W - 120 ? -10 : 10), y - 4);
+      g.fillText(ser + " " + el.toFixed(1) + "°", x + (x > W - 120 ? -10 : 10), Math.max(y - 4, 13));
     }
     g.globalAlpha = 1;
     skyDots.push([x, y, `${ser}: azimuth ${az.toFixed(0)}°, elevation ${el.toFixed(1)}°` +
@@ -606,15 +758,59 @@ function drawSky() {
   }
   g.lineWidth = 1;
 }
-$("sky").addEventListener("mousemove", e => {
+function skyAt(e, dist) {
   const r = $("sky").getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-  let best = null, bd = 100;
+  let best = null, bd = dist * dist;
   for (const [dx, dy, t] of skyDots) { const d = (dx - x) ** 2 + (dy - y) ** 2; if (d < bd) { bd = d; best = t; } }
-  $("sky").title = best || "Horizon: brown = terrain, grey = buildings. Red = not received yet, green = received; hollow = below the horizon";
+  return best;
+}
+$("sky").addEventListener("click", e => {
+  const t = skyAt(e, 24);
+  skyTip = t ? { text: t, t: performance.now() } : null;
+  drawSky();
 });
+$("sky").addEventListener("mousemove", e => {
+  $("sky").title = skyAt(e, 10) || "Horizon: brown = terrain, grey = buildings. Red = not received yet, green = received; hollow = below the horizon";
+});
+
+// the list is rebuilt every second; not while a finger or the mouse button is on it, or the click would be lost
+let sondesHeld = false;
+$("sondes").addEventListener("pointerdown", () => { sondesHeld = true; });
+for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => setTimeout(() => { sondesHeld = false; }, 0));
+
+// phone: a card for each sonde instead of the wide table; a tap shows all the fields
+const cardsOpen = new Set();
+function sondeCards(t) {
+  const names = [...t.tHead.rows[0].cells].map(c => c.textContent), col = s => names.indexOf(s);
+  return [...t.tBodies[0].rows].map(tr => {
+    const id = tr.dataset.id, c = tr.cells, val = s => c[col(s)].textContent, el = (tag, cls, text) =>
+      Object.assign(document.createElement(tag), { className: cls || "", textContent: text || "" });
+    const card = el("div", "card" + (tr.classList.contains("old") ? " old" : "")), b = el("button"), main = el("span", "main");
+    b.type = "button";
+    b.setAttribute("aria-expanded", cardsOpen.has(id));
+    main.append(el("span", "", val("Altitude")), el("span", "", "SNR " + val("SNR")), el("span", "", "↑ " + val("↑ m/s") + " m/s"));
+    b.append(...c[0].childNodes, el("span", "age", val("Age")), main);
+    b.onclick = () => { cardsOpen.has(id) ? cardsOpen.delete(id) : cardsOpen.add(id); sondesHeld = false; drawSondes(); };
+    card.append(b);
+    if (cardsOpen.has(id)) {
+      const dl = el("dl");
+      for (const s of names) {
+        if (["Sonde", "Altitude", "SNR", "↑ m/s", "Age"].includes(s)) continue;
+        const dd = el("dd");
+        dd.append(...c[col(s)].childNodes);
+        const pair = el("div", s === "Position" ? "wide" : "");
+        pair.append(el("dt", "", s), dd);
+        if (s === "Position") dl.prepend(pair); else dl.append(pair);
+      }
+      card.append(dl);
+    }
+    return card;
+  });
+}
 
 function drawSondes() {
   const box = $("sondes");
+  if (sondesHeld && !box.hidden && info && info.sonde) return;
   box.hidden = !(info && info.sonde);
   if (box.hidden) return;
   box.replaceChildren();
@@ -626,18 +822,20 @@ function drawSondes() {
     return;
   }
   const t = document.createElement("table"), h = t.createTHead().insertRow();
-  for (const s of ["Sonde", "Frame", "MHz", "Time UTC", "Position", "Altitude", "↑ m/s", "→ km/h", "T °C", "RH %", "Batt.", "Age"])
+  for (const s of ["Sonde", "Frame", "MHz", "SNR", "Time UTC", "Position", "Altitude", "↑ m/s", "→ km/h", "T °C", "RH %", "Batt.", "Age"])
     h.append(Object.assign(document.createElement("th"), { textContent: s }));
   const b = t.createTBody(), now = Date.now() / 1000;
   for (const j of [...sondes.values()].sort((a, b) => b.rx_time - a.rx_time)) {
     const tr = b.insertRow(), ago = Math.max(0, Math.round(now - j.rx_time));
     tr.classList.toggle("old", ago > 30);
+    tr.dataset.id = j.id || j.type;
     const name = document.createElement("span");
     name.append(Object.assign(document.createElement("span"), { className: "id", textContent: j.id || "?" }),
                 " ", Object.assign(document.createElement("span"), { className: "sub", textContent: j.subtype || j.type }));
     cell(tr, name);
     cell(tr, typeof j.frame === "number" ? j.frame : "–");
     cell(tr, fmtMHz(j.rx_freq + (j.afc || 0), 3));
+    cell(tr, fmtSnr(j.snr, 1));
     // plausible position: not 0, 0 (rs41mod without a fix) and not a pole (M10 without a fix gives 90, 0)
     const plaus = typeof j.lat === "number" && typeof j.lon === "number" &&
                   !(j.lat === 0 && j.lon === 0) && Math.abs(j.lat) < 90;
@@ -667,7 +865,7 @@ function drawSondes() {
     cell(tr, num(j.batt, 1, " V"));
     cell(tr, age(ago));
   }
-  box.append(t);
+  if (compact.matches) box.append(...sondeCards(t)); else box.append(t);
 }
 
 /* ---------- audio ---------- */
@@ -757,6 +955,7 @@ function packet(type, d) {
     try { info = JSON.parse(dec.decode(d)); }
     catch (e) { console.error("bad info packet", e); return; }   // so it does not stop the whole stream
     if (actx && old && old.arate !== info.arate) openAudio();   // new sample rate -> new AudioContext
+    dragKeep();
     syncAudio();
     updateUI();
   }

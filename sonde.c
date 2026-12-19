@@ -135,6 +135,12 @@ const char *sonde_last(int i, int *len)
 }
 
 float sonde_afc(void) { return afc_now; }
+float sonde_offset(void)
+{
+    int d = det_type;
+    if (d >= 0) return dec_afc[d] ? afc_now : dec_shift;
+    return !dauto && (dmask & 1) ? afc_now : 0;      /* RS41 chosen by hand */
+}
 
 /* ------------------------------------------------------------ IQ to the processes */
 
@@ -439,11 +445,13 @@ static void dec_line(int d, const char *s)
     if (d == det_type && s[0]) det_seen = now_s();   /* any line (text too) = the signal is here */
     if (s[0] != '{') return;           /* the decoders write plain text too */
     float off = dec_afc[d] ? afc_now : d == det_type ? dec_shift : 0.0f;
-    char sky[48] = "";
+    char sky[48] = "", sn[24] = "";
+    float snr = sonde_out_snr();
+    if (snr > -100) snprintf(sn, sizeof sn, "\"snr\":%.1f,", snr);
     double az, el;
     if (sonde_out_sky(s, &az, &el)) snprintf(sky, sizeof sky, "\"az\":%.1f,\"el\":%.2f,", az, el);
-    int n = snprintf(dec[d].last, sizeof dec[d].last, "{\"rx_freq\":%u,\"afc\":%.0f,\"rx_time\":%ld,%s%s",
-                     cur_tune, off, (long)time(NULL), sky, s + 1);
+    int n = snprintf(dec[d].last, sizeof dec[d].last, "{\"rx_freq\":%u,\"afc\":%.0f,\"rx_time\":%ld,%s%s%s",
+                     cur_tune, off, (long)time(NULL), sn, sky, s + 1);
     if (n <= 0 || n >= (int)sizeof dec[d].last) { dec[d].lastlen = 0; return; }
     dec[d].lastlen = n;
     sonde_out_json(dec[d].last, n);

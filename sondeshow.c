@@ -17,8 +17,9 @@
  *                   type 3 = JSON with the state
  *                   type 4 = [level: dB = b/2 - 127.5][flags: 1 = stereo, 2 = squelch open]
  *                           [AFC of the sonde decoders, Hz: int16 LE]
+ *                           [signal-to-noise ratio in the channel, 0.1 dB: int16 LE; -32768 = not known]
  *                   type 5 = stereo audio, mu-law, L R L R ...
- *                   type 6 = JSON line from a sonde decoder (rs1729), with rx_freq, afc, rx_time added
+ *                   type 6 = JSON line from a sonde decoder (rs1729), with rx_freq, afc, rx_time, snr added
  *                           and az, el (azimuth and elevation from the station, if there is a position)
  *   GET /bookmarks -> JSON [[Hz,"mode" or "","text"],...] from bookmark = ... in the settings
  *   GET /horizon -> JSON {"pos":0|1 (is there a position),"k":..,"near":..,"far":..,"margin":..,"t":[360 angles]|null,"b":[..]|null}
@@ -225,6 +226,7 @@ static void fft(cf *x)
 static float spec[FFTN];
 static volatile uint32_t spec_center;
 static volatile int spec_n;               /* rows since the last centre change */
+static float lin[FFTN];                   /* the same as power (not dB), averaged over ~0.5 s: for channel_snr */
 
 static void waterfall(const cf *iq, int n, uint32_t center)
 {
@@ -252,16 +254,60 @@ static void waterfall(const cf *iq, int n, uint32_t center)
     }
     /* full-scale tone -> 0 dB */
     float norm = 1.0f / (avg * (FFTN / 2.0f) * (FFTN / 2.0f));
+    float ka = 1 - expf(-1.0f / (0.5f * wf_fps));
     for (int i = 0; i < FFTN; i++) {
         float db = 10 * log10f(pw[(i + FFTN / 2) % FFTN] * norm + 1e-20f);
         int v = (int)((db + 127.5f) * 2);
         line[i] = v < 0 ? 0 : v > 255 ? 255 : v;
         spec[i] = center != spec_center ? db : spec[i] + (db - spec[i]) * 0.3f;
+        float p = pw[(i + FFTN / 2) % FFTN] * norm;
+        lin[i] = center != spec_center ? p : lin[i] + (p - lin[i]) * ka;
     }
     if (center != spec_center) { spec_center = center; spec_n = 0; }
     spec_n++;
     broadcast(PKT_WF, line, FFTN);
 }
+
+static int fcmp(const void *a, const void *b)
+{
+    float x = *(const float *)a, y = *(const float *)b;
+    return x < y ? -1 : x > y;
+}
+
+/* signal-to-noise ratio in a channel bw Hz wide, whose middle is off Hz from the centre frequency, for any
+   kind of signal. The power in the band is added up (partial bins at its ends too); the noise per bin comes
+   from the spectrum on both sides. The noise inside the band is subtracted: SNR = P / (N * bins) - 1.
+   rtl-sdr thread. dB, not below SNR_FLOOR; SNR_NONE = not known yet */
+#define SNR_FLOOR -5.0f              /* under this the result is only the fluctuation of the noise */
+#define SNR_NONE  -1000.0f
+static volatile float snr_now = SNR_NONE;
+
+static float channel_snr(double off, double bw)
+{
+    if (spec_n < 5) return SNR_NONE;
+    float nz[FFTN];
+    double binw = (double)fs / FFTN, mid = off / binw + FFTN / 2, half = bw / 2 / binw;
+    double guard = half + 4000 / binw + 2, far = half + (bw > 100000 ? bw : 100000) / binw;
+    double p = 0, bins = 0;
+    int nn = 0;
+    for (int k = 0; k < FFTN; k++) {
+        double d = fabs(k - mid), in = half + 0.5 - d;      /* how much of bin k is in the band */
+        double lim = 2 * half < 1 ? 2 * half : 1;
+        if (in > lim) in = lim;
+        if (in > 0) { p += in * lin[k]; bins += in; }
+        if (d > guard && d <= far && k >= FFTN / 20 && k < FFTN - FFTN / 20 && k != FFTN / 2) nz[nn++] = lin[k];
+    }
+    if (nn < 10 || bins <= 0) return SNR_NONE;
+    qsort(nz, nn, sizeof nz[0], fcmp);
+    /* the median; for a wide channel the quarter point, as there are often other stations beside it */
+    float n = nz[bw > 100000 ? nn / 4 : nn / 2];
+    if (n <= 0) return SNR_NONE;
+    double r = p / (n * bins) - 1;
+    float db = r > 0 ? 10 * log10(r) : SNR_FLOOR;
+    return db > SNR_FLOOR ? db : SNR_FLOOR;
+}
+
+float sonde_out_snr(void) { return snr_now; }
 
 /* ------------------------------------------------------------ FIR decimation */
 
@@ -438,6 +484,8 @@ static void rtl_cb(unsigned char *b, uint32_t len, void *ctx)
     double off = (double)tune - center, ssb_off = 100 + bw / 2.0;
     if (mode == M_USB) off += ssb_off;
     if (mode == M_LSB) off -= ssb_off;
+    float snr = center == spec_center ? channel_snr(off + (sonde ? sonde_offset() : 0), bw) : SNR_NONE;
+    snr_now = snr;
     double w = -2 * M_PI * off / fs, sr = cos(w), si = sin(w);
     double cr = nco_r, ci = nco_i;
     for (int i = 0; i < n; i++) {
@@ -530,9 +578,10 @@ static void rtl_cb(unsigned char *b, uint32_t len, void *ctx)
 
     int lv = (int)((lvl + 127.5f) * 2);
     int16_t af = sonde ? (int16_t)lrintf(sonde_afc()) : 0;
-    uint8_t lp[4] = { lv < 0 ? 0 : lv > 255 ? 255 : lv, (st ? 1 : 0) | (sq_open ? 2 : 0),
-                      (uint16_t)af & 255, (uint16_t)af >> 8 };
-    broadcast(PKT_LEVEL, lp, 4);
+    int16_t sn = snr <= SNR_NONE ? -32768 : (int16_t)lrintf(snr * 10);
+    uint8_t lp[6] = { lv < 0 ? 0 : lv > 255 ? 255 : lv, (st ? 1 : 0) | (sq_open ? 2 : 0),
+                      (uint16_t)af & 255, (uint16_t)af >> 8, (uint16_t)sn & 255, (uint16_t)sn >> 8 };
+    broadcast(PKT_LEVEL, lp, 6);
 }
 
 static void *reader(void *arg)
@@ -636,12 +685,6 @@ void scan_out_tune(uint32_t f, const char *type)
     snprintf(q, sizeof q, "c=%u&t=%u&m=nfm&d=1&T=%s", c, f, type);
     apply_ctl(q, 0);
     send_info();
-}
-
-static int fcmp(const void *a, const void *b)
-{
-    float x = *(const float *)a, y = *(const float *)b;
-    return x < y ? -1 : x > y;
 }
 
 /* the peak around f (±12 kHz: a dongle with an offset too) above the local noise: the median of ±100 kHz without the middle ±16 kHz

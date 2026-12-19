@@ -35,6 +35,7 @@ int sonde_info(char *s, int cap);
 const char *sonde_last(int i, int *len);
 
 float sonde_afc(void);               /* current RS41 AFC, Hz */
+float sonde_offset(void);            /* how far the sonde is from the tuned frequency, Hz (any type; 0 = not known) */
 
 /* main loop: the process fds into poll, then handling the ready ones, then tick once a second */
 int sonde_pollfds(struct pollfd *p, int max);
@@ -44,6 +45,7 @@ void sonde_tick(void);
 /* provided by sondeshow.c */
 void sonde_out_json(const char *s, int n);   /* JSON line to all clients */
 void sonde_out_info(void);                   /* state changed -> new info */
+float sonde_out_snr(void);                   /* signal-to-noise ratio in the channel, dB; <= -100 = not known */
 int sonde_out_sky(const char *s, double *az, double *el);   /* azimuth and elevation from the station; 0 = none */
 
 #endif

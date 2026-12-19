@@ -9,6 +9,6 @@
 #define VERSION_H
 
 #define SONDESHOW_NAME     "sondeshow"
-#define SONDESHOW_VERSION  "1.02"
+#define SONDESHOW_VERSION  "1.03"
 
 #endif

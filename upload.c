@@ -523,6 +523,7 @@ void upload_add(const char *js)
     if (js_num(js, "bt", &v) && v >= 0 && v <= 65535) ADD(",\"burst_timer\":%.0f", v);
     if (js_num(js, "tx_frequency", &v) && v > 0) ADD(",\"tx_frequency\":%.3f", v / 1e3);
     if (js_num(js, "rx_freq", &f) && js_num(js, "afc", &afc)) ADD(",\"frequency\":%.4f", (f + afc) / 1e6);
+    if (js_num(js, "snr", &v)) ADD(",\"snr\":%.1f", v);
     /* GPS or UTC — this tells SondeHub what the time is (RS41/M20: GPS, M10/DFM: UTC) */
     if (js_str(js, "ref_datetime", ref, sizeof ref) && (!strcmp(ref, "GPS") || !strcmp(ref, "UTC")))
         ADD(",\"ref_datetime\":\"%s\"", ref);
